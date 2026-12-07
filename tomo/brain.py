@@ -216,7 +216,9 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
             else:
                 ui(ChatList(tuple(db.list_chats()), chat))
         elif isinstance(message, SetChatSize):
-            db.set_snapshot("chat-size", "", json.dumps([round(v, 1) for v in message.rect]))
+            # None: back in its usual place, at the usual size.
+            rect = None if message.rect is None else [round(v, 1) for v in message.rect]
+            db.set_snapshot("chat-size", "", json.dumps(rect))
         elif isinstance(message, SetHidden):
             db.set_snapshot("hidden", "1" if message.on else "0", "")
             ui(Hide(message.on))
@@ -271,7 +273,8 @@ def saved_chat_size(db: Store) -> tuple[float, float, float, float] | None:
     """The chat window's size as the user left it (None: never resized)."""
     saved = db.get_snapshot("chat-size")
     try:
-        rect = tuple(float(v) for v in json.loads(saved[1])) if saved else None
+        loaded = json.loads(saved[1]) if saved else None
+        rect = None if loaded is None else tuple(float(v) for v in loaded)
     except (ValueError, TypeError):
         return None
     return rect if rect is not None and len(rect) == 4 else None

@@ -649,3 +649,62 @@ def test_she_stands_beside_the_window_as_the_user_sized_it():
     assert abs(chat.dock(loco) * 1920 + body_size(loco.height).x + DOCK_GAP - 800.0) < 1.0
     chat.receive(ChatSize(None), None)
     assert chat.rect(1920, 1080) == panel_rect(1920, 1080)
+
+
+def test_the_chat_window_moves_anywhere_on_the_screen_and_she_goes_beside_it():
+    from tomo.body.chat import MARGIN, moved
+
+    rect = panel_rect(1920, 1080)
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    assert moved(rect, -800, -100, 1920, 1080) == (rect[0] - 800, rect[1] - 100, rect[2] - 800, rect[3] - 100)
+    far = moved(rect, -5000, 5000, 1920, 1080)
+    assert far == (MARGIN, 1080 - MARGIN - h, MARGIN + w, 1080 - MARGIN), "kept on the screen"
+    # Moved to the far left: no room for her there, so she stands right of it.
+    half = body_size(320).x
+    assert dock_x(1920, half, far[0], far[2]) == far[2] + DOCK_GAP + half
+    assert dock_x(1920, half, 900.0, 900.0 + w) == 900.0 - DOCK_GAP - half, "room on the left: there, as usual"
+    chat, loco = ChatState(), settled()
+    chat.panel, chat.phase = far, Phase.OPEN
+    assert chat.dock(loco) * 1920 > far[2]
+    assert chat.keep_clear(0.01, loco) == chat.dock(loco), "not over the window, from its right"
+
+
+def test_let_go_near_its_usual_place_the_window_snaps_back_in():
+    from tomo.body.chat import SNAP_SECS, home, moved, near_home
+
+    sent = []
+    chat, usual = ChatState(), panel_rect(1920, 1080)
+    chat.phase = Phase.OPEN
+    # Dragged far away and let go: it stays there, and that's kept.
+    chat.panel, chat.moving, chat.moved_far = moved(usual, -900, 0, 1920, 1080), True, True
+    chat.let_go(1920, 1080, sent.append)
+    assert chat.snap_to is None and sent[-1].rect == chat.rect(1920, 1080) and chat.redock
+    # Dragged back near home and let go: it snaps in, overshooting a little, then rests there.
+    chat.panel, chat.moving, chat.moved_far = moved(usual, -80, 60, 1920, 1080), True, True
+    assert near_home(chat.panel, 1920, 1080)
+    chat.let_go(1920, 1080, sent.append)
+    assert chat.snap_to == usual
+    xs = []
+    while chat.snap_to is not None:
+        assert chat.advance(1 / 60, None), "it keeps drawing while it snaps"
+        xs.append(chat.rect(1920, 1080)[0])
+    assert max(xs) > usual[0], "past it a little: a snap"
+    assert chat.rect(1920, 1080) == usual and chat.panel is None, "home, and the usual place again"
+    assert chat.pending_size, "kept for the next start"
+    assert len(xs) <= SNAP_SECS * 60 + 2
+    # A resized window keeps its size going home.
+    chat.panel = (300.0, 50.0, 1000.0, 700.0)
+    chat.snap_home(1920, 1080)
+    while chat.snap_to is not None:
+        chat.advance(1 / 60, None)
+    assert chat.panel == home((300.0, 50.0, 1000.0, 700.0), 1920, 1080)
+    assert chat.panel[2] == 1920 - 24 and chat.panel[2] - chat.panel[0] == 700.0
+
+
+def test_a_click_without_a_drag_doesnt_move_or_snap_it():
+    sent = []
+    chat = ChatState()
+    chat.phase, chat.moving, chat.moved_far = Phase.OPEN, True, False
+    chat.panel = (1400.0, 300.0, 1400.0 + 340.0, 300.0 + 460.0)
+    chat.let_go(1920, 1080, sent.append)
+    assert chat.snap_to is None and sent == [] and not chat.moving

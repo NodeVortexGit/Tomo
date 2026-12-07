@@ -334,7 +334,8 @@ def test_a_new_replys_speech_stops_the_one_still_talking(tmp_path):
 def test_the_chat_shows_the_draft_until_the_reply_takes_its_place():
     chat = ChatState()
     chat.receive(ChatDraft("Hello"), None)
-    assert chat.draft == "Hello" and chat.scroll_to_end
+    assert chat.draft == "Hello"
+    assert not chat.scroll_to_end, "the words don't pull a user who scrolled up back down (at_end follows them)"
     chat.receive(Chat(ChatLine(Role.SYSTEM, "a note")), None)
     assert chat.draft == "Hello", "a note doesn't end it"
     chat.receive(Chat(ChatLine(Role.ASSISTANT, "Hello there.")), None)

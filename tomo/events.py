@@ -125,10 +125,11 @@ class DeleteChat:
 
 @dataclass(frozen=True)
 class SetChatSize:
-    """The user has resized the chat window: where it is now (x0, y0, x1,
-    y1, logical px), to keep for the next start."""
+    """The user has resized or moved the chat window: where it is now (x0,
+    y0, x1, y1, logical px), to keep for the next start (None: back in its
+    usual place, at the usual size)."""
 
-    rect: tuple[float, float, float, float]
+    rect: tuple[float, float, float, float] | None
 
 
 @dataclass(frozen=True)

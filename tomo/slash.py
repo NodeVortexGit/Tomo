@@ -10,7 +10,8 @@ model, so they're instant and do exactly what they say.
 
 What a command says goes in the chat as a note, which isn't kept: it's not
 part of the conversation. :func:`suggestions` is what the chat window
-offers as the user types "/".
+offers as the user types "/": first only the two commands, /memory and
+/timer; once one of them is typed with a space after it, what it can do.
 """
 
 from __future__ import annotations
@@ -41,6 +42,13 @@ class Command:
     about: str
 
 
+# The commands themselves: all that "/" offers at first.
+MAIN = (
+    Command("/memory ", "", "What Tomo remembers about you: add, list, forget"),
+    Command("/timer ", "", "Timers of 1 to 15 minutes: start, list, cancel"),
+)
+
+# What each can do, offered once "/memory " or "/timer " is typed.
 COMMANDS = (
     Command("/memory add ", "<fact>", "Remember a fact about you"),
     Command("/memory list", "", "What Tomo remembers about you"),
@@ -56,11 +64,14 @@ def is_command(text: str) -> bool:
 
 
 def suggestions(text: str) -> list[Command]:
-    """The commands that fit what's typed so far; while the arguments are
-    being typed, the command's own line, as a reminder."""
+    """What fits what's typed so far: the commands (/memory, /timer) until
+    one is typed with a space after it, then what that one can do; while the
+    arguments are being typed, the line being used, as a reminder."""
     typed = text.lstrip().lower()
     if not typed.startswith("/"):
         return []
+    if " " not in typed:
+        return [c for c in MAIN if c.fill.startswith(typed)]
     fitting = [c for c in COMMANDS if c.fill.lower().startswith(typed)]
     if fitting:
         return fitting

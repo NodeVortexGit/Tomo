@@ -37,6 +37,12 @@ the screen with room on its left for her, and she walks to its new side.
 The size is kept for the next start (SetChatSize; the brain sends it back
 as ChatSize).
 
+It moves, too: drag it by any free part (her name, the gaps around the
+buttons and the text box) anywhere on the screen, and she walks to the side
+of it with room for her. Its usual place stays marked while it's dragged
+near: let go there and it snaps back in (SNAP_SECS, overshooting a little).
+A double-click on a free part sends it home from anywhere.
+
 Tomo's reply appears a word at a time as it's written (a draft while the
 model writes it, then the reply itself), at a steady pace however the words
 arrive: REVEAL_RATE characters a second, and faster while more is waiting
@@ -96,6 +102,10 @@ GRIP = 6.0  # px inside the window's edge that resize it…
 CORNER = 24.0  # …and how far from a corner they resize both ways
 LEFT_ROOM = 200.0  # px the window always leaves on the left, for her
 LEFT, TOP, RIGHT, BOTTOM = 1, 2, 4, 8  # the edges being dragged
+MOVE = 16  # …or the whole window
+SNAP_DISTANCE = 140.0  # px from its usual place where letting go snaps it back in…
+SNAP_SECS = 0.35  # …this fast
+MOVE_THRESHOLD = 3.0  # px the pointer goes before a press on the window is a drag
 MARGIN = 24.0  # from the screen's right edge
 TRANSCRIPT_LIMIT = 400  # lines kept on screen; the full history is in the memory
 ACCENT = (120, 230, 240)
@@ -134,24 +144,47 @@ def panel_rect(width: float, height: float) -> tuple[float, float, float, float]
 
 
 def fit_panel(rect, width: float, height: float) -> tuple[float, float, float, float]:
-    """A size the user chose, made to fit this screen: no smaller than the
-    usual size, inside the margins, with room left of it for her."""
+    """A size and place the user chose, made to fit this screen: no smaller
+    than the usual size, inside the margins, and narrow enough to leave room
+    for her beside it."""
     x0, y0, x1, y1 = rect
     w = max(PANEL_W, min(x1 - x0, width - MARGIN - LEFT_ROOM))
     h = max(PANEL_H, min(y1 - y0, height - 2 * MARGIN))
-    x1 = min(max(x1, LEFT_ROOM + w), width - MARGIN)
+    x1 = min(max(x1, MARGIN + w), width - MARGIN)
     y0 = max(MARGIN, min(y0, height - MARGIN - h))
     return x1 - w, y0, x1, y0 + h
+
+
+def home(rect, width: float, height: float) -> tuple[float, float, float, float]:
+    """The usual place, keeping ``rect``'s size: on the right, vertically centred."""
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    x1, y0 = width - MARGIN, height * 0.5 - h * 0.5
+    return x1 - w, y0, x1, y0 + h
+
+
+def moved(rect, dx: float, dy: float, width: float, height: float) -> tuple[float, float, float, float]:
+    """``rect`` moved by (dx, dy), kept on the screen (inside the margins)."""
+    x0, y0, x1, y1 = rect
+    dx = min(max(dx, MARGIN - x0), width - MARGIN - x1)
+    dy = min(max(dy, MARGIN - y0), height - MARGIN - y1)
+    return x0 + dx, y0 + dy, x1 + dx, y1 + dy
+
+
+def near_home(rect, width: float, height: float) -> bool:
+    """Close enough to the usual place that letting go there snaps it in."""
+    goal = home(rect, width, height)
+    return math.hypot(rect[0] - goal[0], rect[1] - goal[1]) <= SNAP_DISTANCE
 
 
 def dragged(rect, edges: int, dx: float, dy: float, width: float, height: float) -> tuple[float, float, float, float]:
     """``rect`` with the ``edges`` being dragged moved by (dx, dy): the other
     edges stay, and it keeps to the usual size at the least and to the screen."""
     x0, y0, x1, y1 = rect
+    widest = width - MARGIN - LEFT_ROOM  # room for her, beside it
     if edges & LEFT:
-        x0 = min(max(x0 + dx, LEFT_ROOM), x1 - PANEL_W)
+        x0 = min(max(x0 + dx, MARGIN, x1 - widest), x1 - PANEL_W)
     if edges & RIGHT:
-        x1 = max(min(x1 + dx, width - MARGIN), x0 + PANEL_W)
+        x1 = max(min(x1 + dx, width - MARGIN, x0 + widest), x0 + PANEL_W)
     if edges & TOP:
         y0 = min(max(y0 + dy, MARGIN), y1 - PANEL_H)
     if edges & BOTTOM:
@@ -181,6 +214,8 @@ def edges_at(rect, x: float, y: float) -> int:
 def resize_pointer(edges: int):
     """The pointer's shape for dragging these edges."""
     shapes = imgui.MouseCursor_
+    if edges == MOVE:
+        return shapes.resize_all
     if edges in (LEFT | TOP, RIGHT | BOTTOM):
         return shapes.resize_nwse
     if edges in (RIGHT | TOP, LEFT | BOTTOM):
@@ -188,21 +223,33 @@ def resize_pointer(edges: int):
     return shapes.resize_ew if edges & (LEFT | RIGHT) else shapes.resize_ns
 
 
-def dock_x(width: float, half_body: float, left: float | None = None) -> float:
+def dock_x(width: float, half_body: float, left: float | None = None, right: float | None = None) -> float:
     """Where she stands while the chat is out (her feet's x, logical px):
     left of the panel (whose left edge is ``left``; None: the usual one),
     with her body's half-width and DOCK_GAP between her and its edge, so
-    the window never covers her."""
+    the window never covers her — or, when it has been moved too far left
+    for her to fit there, right of it (its right edge is ``right``)."""
     left = panel_rect(width, 0.0)[0] if left is None else left
-    return max(half_body, left - DOCK_GAP - half_body)
+    beside_left = left - DOCK_GAP - half_body
+    if beside_left < half_body and right is not None and right + DOCK_GAP + half_body <= width - half_body:
+        return right + DOCK_GAP + half_body
+    return max(half_body, beside_left)
 
 
-def dock_fraction(loco: Locomotion, left: float | None = None) -> float:
+def dock_fraction(loco: Locomotion, left: float | None = None, right: float | None = None) -> float:
     """:func:`dock_x` as the share of the width that ``walk_to`` takes."""
     width = loco.arena.x
     if width <= 0.0:  # not on screen yet
         return 0.5
-    return dock_x(width, body_size(loco.height).x, left) / width
+    return dock_x(width, body_size(loco.height).x, left, right) / width
+
+
+def draw_home(rect) -> None:
+    """The window's usual place, marked while it's dragged near enough to snap in."""
+    draw = imgui.get_background_draw_list()
+    lo, hi = imgui.ImVec2(rect[0], rect[1]), imgui.ImVec2(rect[2], rect[3])
+    draw.add_rect_filled(lo, hi, rgba(*ACCENT, 28), 12.0)
+    draw.add_rect(lo, hi, rgba(*ACCENT, 150), 12.0, 2.0)
 
 
 def inside(rect, x: float, y: float) -> bool:
@@ -212,6 +259,16 @@ def inside(rect, x: float, y: float) -> bool:
 def ease_out_cubic(x: float) -> float:
     x = max(0.0, min(1.0, x))
     return 1.0 - (1.0 - x) ** 3
+
+
+def ease_out_back(x: float, overshoot: float = 1.4) -> float:
+    """Past 1 a little, then settling on it: a snap."""
+    x = max(0.0, min(1.0, x)) - 1.0
+    return 1.0 + (overshoot + 1.0) * x ** 3 + overshoot * x ** 2
+
+
+def lerp_rect(a, b, t: float) -> tuple[float, float, float, float]:
+    return tuple(p + (q - p) * t for p, q in zip(a, b))
 
 
 # ---- the conversation's text: laid out, found under the pointer, selected -------------------------
@@ -466,6 +523,13 @@ class ChatState:
     resizing: int = 0  # the edges being dragged…
     resize_from: tuple = ()  # …from where: (pointer x, y, the window then)
     redock: bool = False  # she walks to the window's new side
+    moving: bool = False  # the window is being dragged…
+    move_from: tuple = ()  # …from where: (pointer x, y, the window then)
+    moved_far: bool = False  # …and has gone further than a click's wobble
+    snap_from: tuple | None = None  # snapping home: from this place…
+    snap_to: tuple | None = None  # …to this one…
+    snap_t: float = 0.0  # …this far (0…1)
+    pending_size: bool = False  # it has snapped home: to be kept for the next start
     hidden: bool = False  # she's set to hide at the side of the screen
     input: str = ""
     thinking: bool = False
@@ -567,8 +631,7 @@ class ChatState:
         elif isinstance(event, events.ChatDraft):
             if not event.text:  # that try was dropped: the next starts from nothing
                 self.revealed = 0.0
-            self.draft = event.text
-            self.scroll_to_end = True
+            self.draft = event.text  # it follows only if the user is at the end (at_end)
         elif isinstance(event, events.Chat):
             if event.line.role == Role.ASSISTANT:
                 # The reply takes the draft's place and carries on appearing
@@ -587,7 +650,8 @@ class ChatState:
                 self.selection.lines_dropped(extra)
                 if self.revealing is not None:
                     self.revealing = self.revealing - extra if self.revealing >= extra else None
-            self.scroll_to_end = True
+            if event.line.role == Role.USER:  # their own message: down to it; the rest only follows at the end
+                self.scroll_to_end = True
         elif isinstance(event, events.Transcript):  # another chat (a new one: empty)
             self.transcript = list(event.lines[-TRANSCRIPT_LIMIT:])
             self.draft, self.revealing, self.revealed = "", None, 0.0
@@ -601,7 +665,6 @@ class ChatState:
             self.panel, self.redock = event.rect, True
         elif isinstance(event, events.Thinking):
             self.thinking = event.on
-            self.scroll_to_end = True
 
     # ---- the user's side ------------------------------------------------------------------------
 
@@ -622,16 +685,41 @@ class ChatState:
 
     def keep_clear(self, position: float, loco: Locomotion) -> float:
         """Where she may walk (a share of the width) when asked to: while the
-        chat is out, no further right than the dock, so it never covers her."""
-        return position if self.phase == Phase.CLOSED else min(position, self.dock(loco))
+        chat is out, not past the dock towards the window, so it never covers her."""
+        if self.phase == Phase.CLOSED:
+            return position
+        dock = self.dock(loco)
+        right_of_it = dock * loco.arena.x > self.rect(loco.arena.x, loco.arena.y)[2]
+        return max(position, dock) if right_of_it else min(position, dock)
 
     def rect(self, width: float, height: float) -> tuple[float, float, float, float]:
-        """Where the window is (x0, y0, x1, y1): as the user sized it, or the usual place."""
+        """Where the window is (x0, y0, x1, y1): as the user sized and moved
+        it, or the usual place — or on its way there, snapping."""
+        if self.snap_to is not None:
+            return lerp_rect(self.snap_from, self.snap_to, ease_out_back(self.snap_t))
         return panel_rect(width, height) if self.panel is None else fit_panel(self.panel, width, height)
 
     def dock(self, loco: Locomotion) -> float:
         """Where she stands while the chat is out, beside the window (see :func:`dock_fraction`)."""
-        return dock_fraction(loco, self.rect(loco.arena.x, loco.arena.y)[0])
+        x0, _, x1, _ = self.snap_to or self.rect(loco.arena.x, loco.arena.y)
+        return dock_fraction(loco, x0, x1)
+
+    def snap_home(self, width: float, height: float) -> None:
+        """Send the window back to its usual place, with a snap."""
+        now = self.rect(width, height)
+        self.snap_from, self.snap_to, self.snap_t = now, home(now, width, height), 0.0
+        self.redock = True  # she heads there as it goes
+
+    def let_go(self, width: float, height: float, send: Callable) -> None:
+        """The window has been dragged and let go: near its usual place it
+        snaps in; anywhere else it stays. Kept for the next start."""
+        self.moving, self.redock = False, True
+        if not self.moved_far:
+            return
+        if near_home(self.rect(width, height), width, height):
+            self.snap_home(width, height)
+        else:
+            send(SetChatSize(self.rect(width, height)))
 
     def dismiss(self, escape: bool, clicked_at: tuple[float, float] | None, character_rect, width: float,
                 height: float) -> None:
@@ -654,6 +742,12 @@ class ChatState:
         self.redock = False
         if self.phase != Phase.OPEN:
             self.selection.dragging = False  # a drag doesn't outlive the window
+            self.moving = False
+        snapping = self.snap_to is not None
+        if snapping:
+            self.snap_t += dt / SNAP_SECS
+            if self.snap_t >= 1.0:
+                self.snap_home_done()
         if self.phase == Phase.SLIDING:
             if loco is None or loco.is_idle():
                 self.phase, self.liquid_t = Phase.LIQUID, 0.0
@@ -668,7 +762,17 @@ class ChatState:
                 self.liquid_t, self.phase = 0.0, Phase.CLOSED
                 if loco is not None:
                     loco.held = False  # back to wandering
-        return self.reveal(dt) or self.phase in (Phase.SLIDING, Phase.LIQUID, Phase.CLOSING)
+        return self.reveal(dt) or snapping or self.phase in (Phase.SLIDING, Phase.LIQUID, Phase.CLOSING)
+
+    def snap_home_done(self) -> None:
+        """Home: at the usual size it's the usual place again (it follows the
+        screen), and that's what's kept for the next start."""
+        goal = self.snap_to
+        self.snap_from = self.snap_to = None
+        self.snap_t = 0.0
+        usual = (goal[2] - goal[0], goal[3] - goal[1]) == (PANEL_W, PANEL_H)
+        self.panel = None if usual else goal
+        self.pending_size = True  # sent with the next frame's send (advance doesn't have it)
 
     def reveal(self, dt: float) -> bool:
         """Bring more of Tomo's reply out. True while some of it is still to come."""
@@ -787,6 +891,10 @@ class ChatState:
         hints = suggestions(self.input)
         row += len(hints) * (imgui.get_text_line_height() + spacing_y)
         imgui.begin_child("transcript", imgui.ImVec2(0.0, -row))
+        # Whether it's at its end is read here, once ImGui has moved it by the
+        # wheel or the scroll bar, and before it's taken to the end again:
+        # read afterwards, a turn of the wheel up from the end was undone.
+        self.at_end = imgui.get_scroll_y() >= imgui.get_scroll_max_y() - 2.0
         font = imgui.get_font_baked()
         self.placed, self.hovered = [], None
         for index, line in enumerate(self.transcript):
@@ -806,12 +914,11 @@ class ChatState:
             imgui.text_colored(vec4(150, 150, 150), "Tomo is thinking…")
         self.select_text()
         # Not while words are being selected: that scrolls by itself.
+        # Stay at the bottom as lines arrive, words appear and pictures load,
+        # unless the user has scrolled up to read.
         if (self.scroll_to_end or self.at_end) and not self.selection.dragging:
             imgui.set_scroll_here_y(1.0)
             self.scroll_to_end = False
-        # Stay at the bottom as lines arrive and pictures load, unless the
-        # user has scrolled up to read.
-        self.at_end = imgui.get_scroll_y() >= imgui.get_scroll_max_y() - 2.0
         imgui.end_child()
         imgui.separator()
         if noticing:
@@ -858,9 +965,25 @@ class ChatState:
 
     def resize(self, rect, width: float, height: float, send: Callable) -> int:
         """Resizing the window by its edges and corners, as with a desktop
-        app's. Returns the edges under the pointer or being dragged, for the
-        pointer's shape (0: none). The size is kept for the next start."""
+        app's, and moving it by its free parts. Returns the edges under the
+        pointer or being dragged (MOVE: moving it), for the pointer's shape
+        (0: none). The size and place are kept for the next start."""
         mouse = imgui.get_io().mouse_pos
+        if self.pending_size:
+            self.pending_size = False
+            send(SetChatSize(self.panel))
+        if self.moving:
+            if imgui.is_mouse_down(0):
+                x, y, start = self.move_from
+                dx, dy = mouse.x - x, mouse.y - y
+                self.moved_far = self.moved_far or math.hypot(dx, dy) > MOVE_THRESHOLD
+                if self.moved_far:
+                    self.panel = moved(start, dx, dy, width, height)
+                    if near_home(self.panel, width, height):
+                        draw_home(home(self.panel, width, height))
+                return MOVE if self.moved_far else 0
+            self.let_go(width, height, send)
+            return 0
         if self.resizing:
             if imgui.is_mouse_down(0):
                 x, y, start = self.resize_from
@@ -875,6 +998,14 @@ class ChatState:
         edges = edges_at(rect, mouse.x, mouse.y)
         if edges and imgui.is_mouse_clicked(0):
             self.resizing, self.resize_from = edges, (mouse.x, mouse.y, rect)
+        elif not edges and not imgui.is_any_item_hovered() and self.snap_to is None:
+            # A free part of the window (her name, the gaps; not a button, the
+            # text box or the transcript): it's a handle to move it by.
+            if imgui.is_mouse_double_clicked(0):  # a double-click: home
+                self.snap_home(width, height)
+            elif imgui.is_mouse_clicked(0):
+                self.moving, self.moved_far, self.move_from = True, False, (mouse.x, mouse.y, rect)
+            return MOVE
         return edges
 
     def draw_suggestions(self, hints: list[Command]) -> None:

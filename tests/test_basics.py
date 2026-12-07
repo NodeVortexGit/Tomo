@@ -319,5 +319,7 @@ def test_the_chat_windows_size_is_kept_for_the_next_start():
     assert brain.saved_chat_size(db) is None
     db.set_snapshot("chat-size", "", "[600.5, 40, 1896, 1000]")
     assert brain.saved_chat_size(db) == (600.5, 40.0, 1896.0, 1000.0)
+    db.set_snapshot("chat-size", "", "null")
+    assert brain.saved_chat_size(db) is None, "snapped back home: the usual place again"
     db.set_snapshot("chat-size", "", "not a size")
     assert brain.saved_chat_size(db) is None

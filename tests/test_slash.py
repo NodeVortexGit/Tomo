@@ -17,8 +17,13 @@ def store():
 
 def test_typing_a_slash_offers_the_commands_that_fit():
     assert suggestions("hello") == []
-    assert [c.fill for c in suggestions("/")] == [c.fill for c in slash.COMMANDS]
-    assert [c.fill for c in suggestions("/mem")] == ["/memory add ", "/memory list", "/memory forget "]
+    # At first only the two commands…
+    assert [c.fill for c in suggestions("/")] == ["/memory ", "/timer "]
+    assert [c.fill for c in suggestions("/mem")] == ["/memory "]
+    assert [c.fill for c in suggestions("/memory")] == ["/memory "]
+    # …and with a space after one, what it can do.
+    assert [c.fill for c in suggestions("/memory ")] == ["/memory add ", "/memory list", "/memory forget "]
+    assert [c.fill for c in suggestions("/timer ")] == ["/timer ", "/timer list", "/timer cancel"]
     assert [c.fill for c in suggestions("/TIMER L")] == ["/timer list"]
     # Typing the arguments: the command's own line stays as a reminder.
     assert [c.fill for c in suggestions("/memory add I like tea")] == ["/memory add "]
