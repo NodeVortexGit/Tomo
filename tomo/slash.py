@@ -10,7 +10,8 @@ model, so they're instant and do exactly what they say.
 
 What a command says goes in the chat as a note, which isn't kept: it's not
 part of the conversation. :func:`suggestions` is what the chat window
-offers as the user types "/".
+offers as the user types: "/" shows the two commands, /memory and /timer;
+one of them and a space shows what it can do.
 """
 
 from __future__ import annotations
@@ -41,6 +42,13 @@ class Command:
     about: str
 
 
+# What "/" offers first: the two commands. Each one's own words (COMMANDS)
+# come once it's typed with a space after it.
+MAIN = (
+    Command("/memory ", "", "Add, list or forget what Tomo knows"),
+    Command("/timer ", "", "Set, list or cancel timers"),
+)
+
 COMMANDS = (
     Command("/memory add ", "<fact>", "Remember a fact about you"),
     Command("/memory list", "", "What Tomo remembers about you"),
@@ -56,16 +64,21 @@ def is_command(text: str) -> bool:
 
 
 def suggestions(text: str) -> list[Command]:
-    """The commands that fit what's typed so far; while the arguments are
-    being typed, the command's own line, as a reminder."""
+    """What fits what's typed so far. Until a command and a space are typed,
+    the two commands (MAIN); then that command's own lines that fit; and
+    while the arguments are being typed, the line being used, as a reminder."""
     typed = text.lstrip().lower()
     if not typed.startswith("/"):
         return []
-    fitting = [c for c in COMMANDS if c.fill.lower().startswith(typed)]
+    main = next((m for m in MAIN if typed.startswith(m.fill.lower())), None)
+    if main is None:
+        return [m for m in MAIN if m.fill.lower().startswith(typed)]
+    own = [c for c in COMMANDS if c.fill.lower().startswith(main.fill.lower())]
+    fitting = [c for c in own if c.fill.lower().startswith(typed)]
     if fitting:
         return fitting
-    typing_args = [c for c in COMMANDS if c.fill.endswith(" ") and typed.startswith(c.fill.lower())]
-    return typing_args[-1:]
+    using = [c for c in own if typed.startswith(c.fill.rstrip().lower() + " ")]
+    return sorted(using, key=lambda c: len(c.fill))[-1:]
 
 
 @dataclass

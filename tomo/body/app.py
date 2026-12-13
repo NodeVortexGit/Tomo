@@ -545,7 +545,7 @@ class App:
             r = c.screen_rect
             if r[0] - GRAB_MARGIN <= x <= r[2] + GRAB_MARGIN and r[1] - GRAB_MARGIN <= y <= r[3] + GRAB_MARGIN:
                 return True
-        if self.chat.resizing:  # the pointer may be well outside it while the window is resized
+        if self.chat.dragging_window():  # the pointer may be well outside it while the window is resized or moved
             return True
         if self.chat.shown():
             x0, y0, x1, y1 = self.chat.rect(width, height)

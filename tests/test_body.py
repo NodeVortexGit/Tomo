@@ -629,7 +629,7 @@ def test_the_chat_window_resizes_by_its_edges_and_corners_within_the_screen():
     assert dragged(rect, LEFT, 200, 0, 1920, 1080) == rect
     assert dragged(rect, BOTTOM, 0, -500, 1920, 1080)[3] == y0 + PANEL_H
     # …nor off the screen, nor over the room she needs on the left.
-    assert dragged(rect, LEFT | TOP, -5000, -5000, 1920, 1080)[:2] == (LEFT_ROOM, MARGIN)
+    assert dragged(rect, LEFT | TOP, -5000, -5000, 1920, 1080)[:2] == (LEFT_ROOM, MARGIN), "room left for her"
     assert dragged(rect, RIGHT, 500, 0, 1920, 1080)[2] == 1920 - MARGIN
     # A size kept from a bigger screen fits a smaller one.
     big = (300.0, 30.0, 2500.0, 1400.0)
@@ -649,3 +649,67 @@ def test_she_stands_beside_the_window_as_the_user_sized_it():
     assert abs(chat.dock(loco) * 1920 + body_size(loco.height).x + DOCK_GAP - 800.0) < 1.0
     chat.receive(ChatSize(None), None)
     assert chat.rect(1920, 1080) == panel_rect(1920, 1080)
+
+
+def test_the_chat_window_moves_anywhere_and_she_stands_beside_it():
+    from tomo.body.chat import MARGIN, moved
+
+    chat, loco = ChatState(phase=Phase.OPEN, liquid_t=1.0), settled()
+    usual = panel_rect(1920, 1080)
+    # Moved to the left side of the screen: the same size, kept on screen.
+    chat.panel = moved(usual, -5000.0, -40.0, 1920, 1080)
+    x0, y0, x1, y1 = chat.rect(1920, 1080)
+    assert (x0, x1 - x0, y1 - y0) == (MARGIN, usual[2] - usual[0], usual[3] - usual[1])
+    # No room on its left: she stands on its right, clear of it.
+    half = body_size(loco.height).x
+    assert abs(chat.dock(loco) * 1920 - (x1 + DOCK_GAP + half)) < 1.0
+    # …and isn't sent under it.
+    assert chat.keep_clear(0.01, loco) == chat.dock(loco), "no further left than the dock"
+    assert chat.keep_clear(0.9, loco) == 0.9, "to the right is fine"
+    # In the middle, with room on its left: she stands on its left again.
+    chat.panel = moved(usual, -700.0, 0.0, 1920, 1080)
+    assert chat.dock(loco) * 1920 < chat.rect(1920, 1080)[0]
+
+
+def test_let_go_near_its_usual_place_the_window_snaps_back_into_it():
+    from tomo.body.chat import MARGIN, SNAP_SECS, ease_out_back, home_rect, moved
+    from tomo.events import SetChatSize
+
+    sent = []
+    chat, loco = ChatState(phase=Phase.OPEN, liquid_t=1.0), settled()
+    usual = panel_rect(1920, 1080)
+    # Let go far away: it stays, and that place is kept.
+    chat.panel = moved(usual, -800.0, 100.0, 1920, 1080)
+    chat.let_go(1920, 1080, sent.append)
+    assert chat.glide is None and sent[-1] == SetChatSize(chat.rect(1920, 1080))
+    # Let go near home: it springs back, a little past and settling.
+    chat.panel = moved(usual, -50.0, 40.0, 1920, 1080)
+    start = chat.rect(1920, 1080)
+    chat.let_go(1920, 1080, sent.append)
+    assert chat.glide == (start, usual) and sent[-1] == SetChatSize(usual)
+    assert max(ease_out_back(t / 20) for t in range(21)) > 1.0, "a snap: just past, then back"
+    seen = []
+    for _ in range(int(SNAP_SECS * 60) + 2):
+        chat.advance(1 / 60, loco)
+        seen.append(chat.rect(1920, 1080)[0])
+    assert chat.glide is None and chat.rect(1920, 1080) == usual
+    assert max(seen) > usual[0], "it overshoots its place a little…"
+    assert seen[-1] == usual[0], "…and settles into it"
+    # A resized window goes home at its own size.
+    big = (300.0, 200.0, 900.0, 900.0)
+    assert home_rect(big, 1920, 1080) == (1920 - MARGIN - 600.0, 190.0, 1920 - MARGIN, 890.0)
+
+
+def test_scrolling_up_from_the_bottom_stops_the_transcript_following_its_end():
+    from tomo.body.chat import still_at_end
+
+    # At the bottom; new lines make it taller: it keeps following.
+    assert still_at_end(True, 500.0, 500.0, 620.0)
+    # One wheel step up from the bottom: it stops at once…
+    assert not still_at_end(True, 470.0, 500.0, 500.0)
+    # …stays where the user put it as lines arrive…
+    assert not still_at_end(False, 470.0, 470.0, 800.0)
+    # …and follows again once they're back at the bottom.
+    assert still_at_end(False, 799.0, 470.0, 800.0)
+    # The window made taller pulls the bottom up to where it is: still following.
+    assert still_at_end(True, 300.0, 500.0, 300.0)
