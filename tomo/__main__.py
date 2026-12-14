@@ -96,13 +96,21 @@ def main(argv: list[str] | None = None) -> int:
     from .brain import Brain
 
     brain = Brain.start(cfg)
+    phone = None
+    if cfg.phone:  # the phone app's link, over Bluetooth
+        from .phone import Link
+
+        phone = Link(cfg.persona_name).start()
     try:
         from .body.app import App
 
-        App(brain).run()
+        App(brain, phone).run()
     except Exception:
         log.exception("the window stopped with an error")
         return 1
+    finally:
+        if phone is not None:
+            phone.close()
     return 0
 
 

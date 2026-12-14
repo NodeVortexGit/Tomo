@@ -1,6 +1,7 @@
 # Tests on Linux and Windows; on Windows, also the installer,
-# Tomo-Setup-<version>.exe — kept as a build artifact, and attached to the
-# GitHub release when a version tag (v0.2.0, …) is pushed.
+# Tomo-Setup-<version>.exe; and the phone app, Tomo-phone.apk (android/) —
+# both kept as build artifacts, and attached to the GitHub release when a
+# version tag (v0.2.0, …) is pushed.
 #
 # The tests need only Tomo's own packages (the speech and camera extras stay
 # out: the tests don't use them). Tests that need a graphics card skip
@@ -145,3 +146,35 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: packaging/windows/Output/*.exe
+
+  android:
+    name: Phone app (Android)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to attach the APK to a release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: The app's tests, and the APK
+        working-directory: android
+        run: ./gradlew --console=plain testDebugUnitTest assembleRelease
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk Tomo-phone.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tomo-phone-android
+          path: Tomo-phone.apk
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Tomo-phone.apk

@@ -60,6 +60,28 @@ class View:
         return proj @ view
 
 
+@dataclass(frozen=True)
+class Framed(View):
+    """A square of the world, ``side`` px around (``x``, ``y``), drawn to the
+    whole framebuffer — her picture for the phone. ``width`` and ``height``
+    stay the window's: outlines are as thick as on the screen."""
+
+    x: float = 0.0
+    y: float = 0.0
+    side: float = 1.0
+
+    def matrix(self) -> np.ndarray:
+        near, far = 0.1, DEPTH
+        k = 2.0 / self.side
+        proj = np.array([[k, 0, 0, -k * self.x],
+                         [0, k, 0, -k * self.y],
+                         [0, 0, -2.0 / (far - near), -(far + near) / (far - near)],
+                         [0, 0, 0, 1]])
+        view = np.eye(4)
+        view[2, 3] = -CAMERA_Z
+        return proj @ view
+
+
 def shader_source() -> str:
     return resources.files("tomo.body").joinpath("mtoon.glsl").read_text(encoding="utf-8")
 

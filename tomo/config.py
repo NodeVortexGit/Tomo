@@ -97,6 +97,8 @@ class Config:
     # (archive.py), and the model that embeds them ("": none).
     archive: bool = True
     archive_model: str = DEFAULT_ARCHIVE_MODEL
+    # The link to Tomo's phone app, over Bluetooth (phone.py).
+    phone: bool = True
 
     @property
     def chroma_dir(self) -> Path:
@@ -167,6 +169,7 @@ class Config:
             embeddings=(env_str("TOMO_EMBEDDINGS") or "ngram").lower(),
             archive=env_bool("TOMO_ARCHIVE", True),
             archive_model=env_str("TOMO_ARCHIVE_MODEL") or DEFAULT_ARCHIVE_MODEL,
+            phone=env_bool("TOMO_PHONE", True),
         )
 
     @classmethod
@@ -186,6 +189,7 @@ class Config:
             grammar=False,
             wake_word=False,
             archive=False,
+            phone=False,
         )
 
     def redacted(self) -> str:

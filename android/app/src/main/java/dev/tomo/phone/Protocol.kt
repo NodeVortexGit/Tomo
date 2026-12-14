@@ -1,0 +1,122 @@
+package dev.tomo.phone
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * Tomo's protocol, as tomo/phone.py on the computer has it: a line of JSON
+ * at a time, both ways, over Bluetooth (RFCOMM, the service with
+ * [SERVICE_UUID]).
+ */
+object Protocol {
+    const val VERSION = 1
+    val SERVICE_UUID: UUID = UUID.fromString("5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93")
+
+    // ---- what the phone sends ----
+
+    fun hello(device: String) = message("hello") { put("device", device); put("version", VERSION) }
+
+    /** A message for Tomo, with pictures (JPEG, base64). */
+    fun say(text: String, pictures: List<String>) = message("say") {
+        put("text", text)
+        put("pictures", JSONArray(pictures))
+    }
+
+    /** Walk to here: 0 the left of the computer's screen … 1 the right. */
+    fun walk(x: Float) = message("walk") { put("x", x.toDouble()) }
+
+    fun newChat() = message("new_chat") {}
+
+    fun hide(on: Boolean) = message("hide") { put("on", on) }
+
+    /** Ask for a picture in the chat. */
+    fun picture(id: String) = message("picture") { put("id", id) }
+
+    fun ping() = message("ping") {}
+
+    private inline fun message(type: String, fill: JSONObject.() -> Unit): String =
+        JSONObject().apply { put("type", type); fill() }.toString()
+
+    // ---- what the computer sends ----
+
+    /** A line from the computer (null: not one this app knows). */
+    fun parse(line: String): Incoming? {
+        val o = try {
+            JSONObject(line)
+        } catch (e: JSONException) {
+            return null
+        }
+        return when (o.optString("type")) {
+            "hello" -> Incoming.Hello(o.optString("name").ifBlank { "Tomo" }, o.optString("computer"), o.optInt("version"))
+            "transcript" -> Incoming.Transcript(lines(o.optJSONArray("lines")))
+            "line" -> Incoming.NewLine(line(o))
+            "draft" -> Incoming.Draft(o.optString("text"))
+            "thinking" -> Incoming.Thinking(o.optBoolean("on"))
+            "hidden" -> Incoming.Hidden(o.optBoolean("on"))
+            "where" -> Incoming.Where(
+                o.optDouble("x", 0.5).toFloat(), o.optDouble("y", 0.5).toFloat(),
+                o.optDouble("size", 0.3).toFloat(), o.optDouble("aspect", 16.0 / 9.0).toFloat(),
+            )
+            "look" -> bytes(o, "image")?.let { Incoming.Look(it) }
+            "picture" -> Incoming.Picture(o.optString("id"), bytes(o, "image"))
+            "pong" -> Incoming.Pong
+            "bye" -> Incoming.Bye
+            else -> null
+        }
+    }
+
+    private fun lines(array: JSONArray?): List<Line> =
+        if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::line) }
+
+    private fun line(o: JSONObject): Line {
+        val role = when (o.optString("role")) {
+            "user" -> Role.USER
+            "assistant" -> Role.ASSISTANT
+            else -> Role.SYSTEM
+        }
+        val ids = o.optJSONArray("pictures")
+        val pictures = if (ids == null) emptyList() else (0 until ids.length()).map { ids.optString(it) }
+        return Line(role, o.optString("text"), o.optLong("at"), pictures)
+    }
+
+    private fun bytes(o: JSONObject, key: String): ByteArray? {
+        if (o.isNull(key)) return null
+        return try {
+            Base64.getDecoder().decode(o.optString(key))
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+}
+
+enum class Role { USER, ASSISTANT, SYSTEM }
+
+/** A line in the chat: who said it, what, when (ms), and its pictures' ids. */
+data class Line(val role: Role, val text: String, val at: Long, val pictures: List<String>)
+
+sealed interface Incoming {
+    data class Hello(val name: String, val computer: String, val version: Int) : Incoming
+    data class Transcript(val lines: List<Line>) : Incoming
+    data class NewLine(val line: Line) : Incoming
+    data class Draft(val text: String) : Incoming
+    data class Thinking(val on: Boolean) : Incoming
+    data class Hidden(val on: Boolean) : Incoming
+
+    /**
+     * Where she is: her middle, 0–1 across and down the computer's screen;
+     * her picture's side, as a share of the screen's height; the screen's
+     * width over its height.
+     */
+    data class Where(val x: Float, val y: Float, val size: Float, val aspect: Float) : Incoming
+
+    /** Her picture as she is now (WebP, see-through around her). */
+    class Look(val image: ByteArray) : Incoming
+
+    /** A picture in the chat (JPEG; null: it's gone). */
+    class Picture(val id: String, val image: ByteArray?) : Incoming
+    data object Pong : Incoming
+    data object Bye : Incoming
+}
