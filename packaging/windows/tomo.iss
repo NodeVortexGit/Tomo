@@ -7,11 +7,13 @@
 ;
 ; It installs for the current user only (no admin needed) into
 ; %LOCALAPPDATA%\Programs\Tomo: Tomo's Python code, the helper scripts and the
-; characters. setup.ps1 then makes Tomo's own Python environment (.venv, with
-; uv) and, if chosen, downloads the speech and camera models; get-model.ps1
-; installs Ollama (or updates it), gives it the settings Gemma 4 needs,
-; restarts it and downloads Tomo's models — so after this installer there's
-; nothing left to set up by hand. Everything runs on the computer.
+; characters. setup.ps1 then makes sure Windows has the Microsoft Visual C++
+; runtime (Windows asks for permission once, if it has to be installed), makes
+; Tomo's own Python environment (.venv, with uv) and, if chosen, downloads the
+; speech and camera models; get-model.ps1 installs Ollama (or updates it),
+; gives it the settings Gemma 4 needs, restarts it and downloads Tomo's models
+; — so after this installer there's nothing left to set up by hand.
+; Everything runs on the computer.
 
 #ifndef AppVersion
   #define AppVersion "0.2.0"
