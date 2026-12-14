@@ -39,6 +39,7 @@ APPS_DIR="$HOME/.local/share/applications"
 DATA_DIR="${TOMO_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/tomo}"
 MODEL="${TOMO_MODEL:-gemma4:12b-it-qat}"
 PROOFREADER="${TOMO_GRAMMAR_MODEL:-hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M}"
+ARCHIVE="${TOMO_ARCHIVE_MODEL:-embeddinggemma-2}"
 VENV="$ROOT/.venv"
 
 hr
@@ -125,6 +126,18 @@ if command -v ollama >/dev/null 2>&1; then
             esac
         else
             warn "Later: ollama pull $MODEL"
+        fi
+    fi
+    # The small model that files every chat by meaning, for Tomo to find things in later.
+    if ! ollama list 2>/dev/null | awk -v m="$ARCHIVE" 'NR > 1 && ($1 == m || $1 == m ":latest") { found = 1 } END { exit !found }'; then
+        if [ -t 0 ]; then
+            read -r -p "  Download $ARCHIVE (about 1.3 GB), which lets Tomo find things in earlier chats? [Y/n] " answer
+            case "$answer" in
+                [nN]*) warn "Later: ollama pull $ARCHIVE" ;;
+                *) ollama pull "$ARCHIVE" && ok "Archive model ready: $ARCHIVE" ;;
+            esac
+        else
+            warn "Later: ollama pull $ARCHIVE (lets Tomo find things in earlier chats)"
         fi
     fi
     case "$MODEL" in

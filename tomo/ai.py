@@ -12,6 +12,11 @@ Apps open and close with the mouse, where the user can watch (hands.py,
 desktop.py): she carries the cursor to the Start button and types the app's
 name, or to a window's close button — and the result is checked either way.
 
+Every earlier chat is findable by meaning (archive.py): each turn, what
+the earlier chats hold that clearly bears on the message goes with it,
+dated — the pictures too, for the model to see — and it can show one of
+them with its answer (show_picture). recall searches them as well.
+
 The model also chooses each character's voice, once, the first time the
 character appears: it's shown the character's picture and calls set_voice
 (:meth:`AiClient.ensure_voice`); and when the user leaves a chat, it reads
@@ -44,6 +49,7 @@ from typing import Any, Callable
 import httpx
 
 from . import attachments as attached, characters, desktop, platform, screen, sysinfo, volume
+from .archive import Archive, Found, day_bounds, short, when
 from .apps import DesktopApp, SystemCatalog, checked_launch, confirm_open, running_program
 from .commands import Executor
 from .config import (DEFAULT_VOICE_BG_FEMALE, DEFAULT_VOICE_BG_MALE, DEFAULT_VOICE_FEMALE, DEFAULT_VOICE_MALE, Config,
@@ -63,7 +69,7 @@ TURN_BUDGET = 60.0
 # Tools that act on the computer, whose results say whether that worked.
 ACTIONS = ("execute_command", "open_app", "close_app", "window_state", "set_volume", "toggle_system")
 # Tools that only move the body: done at once, nothing to report back.
-GESTURES = ("express", "animate", "walk_to", "hide")
+GESTURES = ("express", "animate", "walk_to", "hide", "show_picture")
 # Opening an app with the mouse goes through the Start menu, which knows
 # these (apps.SOURCES); the others are started directly.
 START_MENU_SOURCES = ("start menu", "apps folder")
@@ -157,6 +163,28 @@ class Msg:
 
 
 Ui = Callable[[BrainToUi], None]
+
+
+@dataclass
+class TurnPictures:
+    """The pictures from earlier chats a turn has come across, by the names
+    the model knows them by (P1, P2…), and those it shows with its answer."""
+
+    named: dict[str, Attachment] = field(default_factory=dict)
+    showing: list[Attachment] = field(default_factory=list)
+    to_see: list[tuple[str, str]] = field(default_factory=list)  # (name, base64): for the model, after the tools
+
+    def name(self, found: Found) -> str | None:
+        """The picture's name this turn (given now if it's new); None if its file is gone."""
+        for name, picture in self.named.items():
+            if picture.path == found.picture.path:
+                return name
+        if attached.encoded(found.picture) is None:
+            return None
+        name = f"P{len(self.named) + 1}"
+        self.named[name] = Attachment(found.picture.path, found.picture.source,
+                                      f"the picture the user sent on {when(found.at_ms)}")
+        return name
 # The reply so far, as it's written, and whether it may already be spoken.
 OnText = Callable[[str, bool], None]
 
@@ -164,9 +192,11 @@ OnText = Callable[[str, bool], None]
 class AiClient:
     def __init__(self, cfg: Config, db: Store, executor: Executor, catalog: "SharedCatalog",
                  control_allowed: threading.Event, http: httpx.AsyncClient | None = None,
-                 body: BodyState | None = None) -> None:
+                 body: BodyState | None = None, archive: Archive | None = None) -> None:
         self.cfg = cfg
         self.db = db
+        self.archive = archive  # every chat, by meaning (none: recall goes by words)
+        self.pictures = TurnPictures()
         self.executor = executor
         self.catalog = catalog
         self.control_allowed = control_allowed
@@ -212,13 +242,32 @@ class AiClient:
         spoken = user_text or next((line.text for line in reversed(history) if line.role == Role.USER), "")
         messages = [Msg("system", self.system_prompt(Language.of(spoken)))] + await asyncio.to_thread(
             conversation, history, user_text, images)
+        self.pictures = TurnPictures()
         ui(Thinking(True))
+        # What earlier chats hold about it, and the time now — with the
+        # message, not in the persona, so the server keeps that cached.
+        notes = []
+        if self.archive is not None and user_text.strip() and chat is not None:
+            since = history[0].at_ms if history else None
+            found = await self.archive.related(user_text, chat, since)
+            note, pictures = earlier(found, self.pictures)
+            if note:
+                notes.append(note)
+                messages[-1].images += pictures
+        notes.append(f"(It's {when(int(time.time() * 1000))} now.)")
+        messages[-1].text = "\n\n".join([messages[-1].text, *notes]) if messages[-1].text else "\n\n".join(notes)
         try:
             # One model for the brain: kept even after an error — the next
             # turn asks it again (Ollama reloads a dropped model on its own).
             return await self.run_tool_loop(server, messages, ui, on_text)
         finally:
             ui(Thinking(False))
+
+    def take_shown(self) -> tuple[Attachment, ...]:
+        """The pictures from earlier chats the model chose to show with the
+        reply it just gave (show_picture); once."""
+        shown, self.pictures.showing = tuple(self.pictures.showing), []
+        return shown
 
     async def warm_up(self) -> None:
         """Have Ollama load the model now, at start: a reply's request, one
@@ -400,9 +449,13 @@ class AiClient:
             "- You speak English and Bulgarian (in Cyrillic): answer in the language of the user's latest "
             "message.\n"
             "MEMORY, SCREEN AND IMAGES:\n"
-            "- Keep lasting facts about the user with remember or set_preference; they hold in every chat. recall "
-            "when unsure: it searches your earlier chats too. look_at_screen only when seeing it clearly helps; "
-            "walk_to, express and animate only now and then.\n"
+            "- Keep lasting facts about the user with remember or set_preference; they hold in every chat. "
+            "look_at_screen only when seeing it clearly helps; walk_to, express and animate only now and then.\n"
+            "- Every line and picture of your earlier chats is kept, with its date. A message may come with what "
+            "they hold about it (\"From your earlier chats\"); answer from it when it helps, saying when it was "
+            "(\"on 1 April you told me…\"), and show a picture from it with show_picture when it helps. Questions "
+            "about the user's things, plans or past: call recall when nothing came with the message — it searches "
+            "every earlier chat by meaning, pictures too, and between dates.\n"
             "- The user can send you images. Each comes with notes from the system: where the file is, its "
             "size and dates, and its EXIF (when and where it was taken). Use them when they help, e.g. the "
             "file's path in a command.\n"
@@ -477,8 +530,15 @@ class AiClient:
                         worked += 1
                 messages.append(Msg("tool", content, tool_id=call.id, tool_name=call.name))
             # Tool results are text; a picture goes in its own message.
+            said = ["Here is the screenshot you asked for."] if images else []
+            if found := self.pictures.to_see:
+                self.pictures.to_see = []
+                names = ", ".join(name for name, _ in found)
+                said.append(f"Here {'is the picture' if len(found) == 1 else 'are the pictures'} recall found, "
+                            f"in order: {names}.")
+                images = images + [data for _, data in found]
             if images:
-                messages.append(Msg("user", "Here is the screenshot you asked for.", images=images))
+                messages.append(Msg("user", " ".join(said), images=images))
             if time.monotonic() - started > TURN_BUDGET:
                 log.info("the turn took over %.0fs; wrapping up", TURN_BUDGET)
                 break
@@ -705,14 +765,23 @@ class AiClient:
             self.db.set_pref(key, str(args.get("value") or ""))
             return f"saved preference {key}"
         if name == "recall":
-            query = str(args.get("query") or "")
-            found = [f"- {m.content}" for m in self.db.search_memories(query, 8)]
-            said = self.db.search_messages(query, 6)
+            query = str(args.get("query") or "").strip()
+            start, end = day_bounds(args.get("from"), args.get("to"))
+            found = [f"- {m.content}" for m in self.db.search_memories(query, 8)] if query else []
+            said = await self.search_chats(query, start, end)
             if said:
-                found.append("From your chats:")
-                found += [f"- {day(line.at_ms)}, {'the user' if line.role == Role.USER else 'you'} said: "
-                          f"{' '.join(line.text.split())[:240]}" for line, _ in said]
+                found += ["From your chats, the oldest first:", *said]
             return "\n".join(found) if found else "nothing about that in your memory or your chats"
+        if name == "show_picture":
+            wanted = re.sub(r"\s+", "", str(args.get("name") or "")).upper()
+            picture = self.pictures.named.get(wanted)
+            if picture is None:
+                known = ", ".join(self.pictures.named) or "none yet"
+                return (f"there's no picture called {wanted or '(no name)'} this turn; the ones found: {known}. "
+                        "recall finds pictures in your earlier chats.")
+            if picture not in self.pictures.showing:
+                self.pictures.showing.append(picture)
+            return f"{wanted} is shown with your answer"
         if name == "walk_to":
             position = max(0.0, min(1.0, _float(args.get("position"), 0.5)))
             ui(WalkTo(position))
@@ -825,6 +894,43 @@ class AiClient:
         if name in ("look_at_screen", "find_on_screen"):
             return "looking at the screen is switched off by the user"
         return f"unknown tool: {name}"
+
+    async def search_chats(self, query: str, start: int | None, end: int | None) -> list[str]:
+        """recall's look through the chats: by meaning (the archive) and by
+        words, between the dates if given (no words: what was said then).
+        The lines the oldest first, dated; the pictures named, and kept to
+        show the model once the tools have run."""
+        found: list[Found] = []
+        if query and self.archive is not None:
+            found = await self.archive.search(query, start, end) or []
+        if query:
+            for line, chat in self.db.search_messages(query, 6):
+                if (start is None or line.at_ms >= start) and (end is None or line.at_ms < end):
+                    found.append(Found("line", line.text, line.role, line.at_ms, chat, -1))
+        elif start is not None or end is not None:
+            found = [Found("line", line.text, line.role, line.at_ms, chat, -1)
+                     for line, chat in self.db.messages_between(start or 0, end or 2**62, 20) if line.text]
+        out, seen = [], set()
+        for f in sorted(found, key=lambda f: f.at_ms):
+            who = "the user" if f.role == Role.USER else "you"
+            if f.kind == "picture":
+                name = self.pictures.name(f)
+                if name is None or name in seen:
+                    continue
+                seen.add(name)
+                if all(n != name for n, _ in self.pictures.to_see):
+                    data = attached.encoded(self.pictures.named[name])
+                    self.pictures.to_see.append((name, data))
+                words = f' with the words "{short(f.text)}"' if f.text.strip() else ""
+                out.append(f"- {when(f.at_ms)}: {who} sent a picture{words} — {name}, shown to you after these "
+                           "results; show_picture shows it to the user")
+            else:
+                key = (f.at_ms, " ".join(f.text.split())[:80])
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(f'- {when(f.at_ms)}: {who} said: "{short(f.text)}"')
+        return out
 
     # ---- opening and closing apps -----------------------------------------------------------
 
@@ -996,11 +1102,6 @@ async def until(condition: Callable[[], bool], seconds: float) -> bool:
         await asyncio.sleep(0.05)
 
 
-def day(at_ms: int) -> str:
-    """A date the way it's said: "12 Oct 2026"."""
-    return time.strftime("%d %b %Y", time.localtime(at_ms / 1000)).lstrip("0")
-
-
 class SharedCatalog:
     """The live view of what the desktop can do; the scanner swaps it in."""
 
@@ -1149,14 +1250,17 @@ def conversation(history: list[ChatLine], user_text: str, images: tuple[Attachme
     time on every turn."""
     lines = [line for line in history if line.role != Role.SYSTEM]
     lines.append(ChatLine(Role.USER, user_text, attachments=tuple(images)))
-    latest = max((i for i, line in enumerate(lines) if line.attachments), default=-1)
+    latest = max((i for i, line in enumerate(lines) if line.attachments and line.role == Role.USER), default=-1)
     turns: list[list] = []
     numbered = 0
     for i, line in enumerate(lines):
         if not turns and line.role == Role.ASSISTANT:
             continue
         text, pictures = line.text, []
-        if line.attachments:
+        if line.attachments and line.role == Role.ASSISTANT:  # pictures from earlier chats it showed again
+            shown = "(You showed the user " + "; ".join(a.about or "a picture" for a in line.attachments) + ".)"
+            text = f"{text}\n\n{shown}" if text else shown
+        elif line.attachments:
             notes = attached.notes(line.attachments, numbered + 1, shown=i == latest)
             text = f"{text}\n\n{notes}" if text else notes
             numbered += len(line.attachments)
@@ -1169,6 +1273,34 @@ def conversation(history: list[ChatLine], user_text: str, images: tuple[Attachme
             turns.append([line.role, text, pictures])
     return [Msg("assistant" if role == Role.ASSISTANT else "user", text, images=pictures)
             for role, text, pictures in turns]
+
+
+def earlier(found: list[Found], pictures: TurnPictures) -> tuple[str, list[str]]:
+    """The note on what earlier chats hold, for the user's message — dated,
+    the oldest first — and the pictures in it (base64), named for the turn."""
+    lines, images, names = [], [], []
+    for f in sorted(found, key=lambda f: f.at_ms):
+        who = "the user" if f.role == Role.USER else "you"
+        if f.kind == "picture":
+            name = pictures.name(f)
+            if name is None or name in names:
+                continue
+            names.append(name)
+            images.append(attached.encoded(pictures.named[name]))
+            words = f' with the words "{short(f.text)}"' if f.text.strip() else ""
+            lines.append(f"- {when(f.at_ms)}: {who} sent picture {name}{words}")
+        else:
+            lines.append(f'- {when(f.at_ms)}: {who} said: "{short(f.text)}"')
+    if not lines:
+        return "", []
+    note = "(From your earlier chats — use them only if they help with this message:\n" + "\n".join(lines)
+    if len(names) == 1:
+        note += (f"\nThe picture attached last is {names[0]}. To show it to the user with your answer, call "
+                 f"show_picture with its name.")
+    elif names:
+        note += (f"\nThe last {len(names)} pictures attached are {', '.join(names)}, in that order. To show the "
+                 "user one with your answer, call show_picture with its name.")
+    return note + ")", images
 
 
 def without_images(m: Msg) -> Msg:
@@ -1362,7 +1494,11 @@ def tool_specs(allow_screen: bool,
                   "importance": {"type": "integer", "description": "1–5"}}, ["content"]),
         function("set_preference", "Save a user preference, e.g. key 'name', value 'Alex'.",
                  {"key": string, "value": string}, ["key", "value"]),
-        function("recall", "Search your memory by keyword.", {"query": string}, ["query"]),
+        function("recall", "Search your memory and every earlier chat — by meaning and words, pictures too — for "
+                           "what the user said or sent; dated. from/to (YYYY-MM-DD) keep to those days.",
+                 {"query": string, "from": string, "to": string}, []),
+        function("show_picture", "Show the user a picture from your earlier chats with your answer, by its name "
+                                 "(P1, P2…) from the earlier-chats note or recall.", {"name": string}, ["name"]),
         function("walk_to", "Walk along the screen's bottom.",
                  {"position": {"type": "number", "description": "0 left edge … 1 right edge"}}, ["position"]),
         function("express", "Show a feeling on your face.",

@@ -20,7 +20,10 @@ deleted (the one showing, deleted, makes way for a new one); what Tomo
 knows about the user (preferences and memories) belongs to none of them.
 A message that starts with "/" is a command (slash.py), run here and never
 sent to the model. When the user leaves a chat, the model reads it once more, while Tomo is
-idle, for lasting facts about the user (:class:`ChatMemory`).
+idle, for lasting facts about the user (:class:`ChatMemory`). And every line
+and picture kept goes into the archive (archive.py), in the background, so
+any of it can be found again by meaning; a reply can bring back a picture
+from an earlier chat (show_picture), and the line kept carries it.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from pathlib import Path
 
 from . import attachments as attached, characters, health, platform, speech as speech_mod, wake as wake_mod
 from .ai import AiClient, SharedCatalog
+from .archive import Archive
 from .apps import SystemCatalog
 from .commands import Executor
 from .config import Config
@@ -136,6 +140,7 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
     if cfg.allow_command_execution:
         control_allowed.set()
     ai = AiClient(cfg, db, executor, catalog, control_allowed, body=body)
+    archive = ai.archive = Archive(cfg, db, ai.server)
     # Load the model and the voices while the character appears, not on the
     # first question.
     asyncio.get_running_loop().create_task(ai.warm_up())
@@ -168,6 +173,9 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
     memory = ChatMemory(db, ai, chat)
     memory.left(*(c.id for c in chats[1:MEMORY_BACKLOG + 1]))
     asyncio.get_running_loop().create_task(memory.run())
+    # Every chat, by meaning: the model loaded now, then what's new added while it's quiet.
+    asyncio.get_running_loop().create_task(archive.warm_up())
+    asyncio.get_running_loop().create_task(archive.run(memory.quiet_for))
     ui(Status("ready"))
 
     def ring(words: str) -> None:
@@ -197,6 +205,7 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
                                            message.text.strip(), images, chat, grammar)
                 finally:
                     memory.talked()
+                archive.wake()
                 ui(ChatList(tuple(db.list_chats()), chat))
         elif isinstance(message, (NewChat, OpenChat)):
             wanted = message.id if isinstance(message, OpenChat) else new_chat()
@@ -209,6 +218,7 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
             ui(ChatList(tuple(db.list_chats()), chat))
         elif isinstance(message, DeleteChat):
             delete_chat(db, message.id, cfg.data_dir / "attachments")
+            archive.forget(message.id)
             memory.forget(message.id)
             if message.id == chat:
                 chat = memory.current = new_chat()
@@ -285,10 +295,13 @@ def new_chat() -> str:
 def delete_chat(db: Store, chat: str, folder: Path) -> None:
     """Delete a chat, and Tomo's copies of the pictures in it (``folder``):
     with the chat gone nothing shows them, and they can hold where they were
-    taken. Tomo's own copies only, never the files the user picked."""
-    for picture in db.delete_chat(chat):
+    taken. Tomo's own copies only, never the files the user picked — and not
+    one another chat still shows (a picture Tomo brought back from this one)."""
+    pictures = db.delete_chat(chat)
+    still_shown = db.pictures_in_use() if pictures else set()
+    for picture in pictures:
         path = Path(picture.path)
-        if path.parent == folder:
+        if path.parent == folder and picture.path not in still_shown:
             try:
                 path.unlink(missing_ok=True)
             except OSError as e:
@@ -318,7 +331,8 @@ async def handle_user_text(db: Store, ai: AiClient, speech, wake, ui, text: str,
         log.warning("ai error: %s", e)
         reply = f"Sorry — I hit a snag reaching my brain ({e})."
     reply = await live.finish(reply)
-    reply_line = ChatLine(Role.ASSISTANT, reply)
+    # Pictures from earlier chats it chose to show go with the reply (show_picture).
+    reply_line = ChatLine(Role.ASSISTANT, reply, attachments=ai.take_shown())
     db.add_message(user_line, chat)
     db.add_message(reply_line, chat)
     ui(Chat(reply_line))

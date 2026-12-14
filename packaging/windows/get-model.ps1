@@ -13,7 +13,8 @@
 # starts, so it has to be restarted once.
 
 param([string]$Model = "gemma4:12b-it-qat",
-      [string]$Proofreader = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M")
+      [string]$Proofreader = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M",
+      [string]$Archive = "embeddinggemma-2")
 
 $ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source
 if (-not $ollama) {
@@ -52,6 +53,13 @@ Write-Host "Downloading $Proofreader, which checks Tomo's Bulgarian (about 2.5 G
 & $ollama pull $Proofreader
 if ($LASTEXITCODE -ne 0) {
     Write-Host "The proofreading model didn't download; Tomo still checks its Bulgarian with rules and a dictionary." -ForegroundColor Yellow
+}
+# The small model that files every line and picture of every chat by meaning,
+# so Tomo can find them again months later (on the CPU).
+Write-Host "Downloading $Archive, which lets Tomo find things in your earlier chats (about 1.3 GB, once)..." -ForegroundColor Cyan
+& $ollama pull $Archive
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "The archive's model didn't download; Tomo still finds earlier chats by their words." -ForegroundColor Yellow
 }
 $LASTEXITCODE = $pulled
 if ($LASTEXITCODE -ne 0) {

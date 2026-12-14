@@ -564,7 +564,8 @@ def test_recall_searches_the_earlier_chats_too(tmp_path):
     client_.db.add_memory("fact", "The user studies in Sofia", 3)
     client_.db.add_message(ChatLine(Role.USER, "My dog is called Sharo", 1_700_000_000_000), "old")
     found = asyncio.run(client_.dispatch_tool("recall", {"query": "dog"}, ignore))
-    assert "From your chats:" in found and "the user said: My dog is called Sharo" in found and "2023" in found
+    assert "From your chats, the oldest first:" in found
+    assert '14 November 2023, ' in found and 'the user said: "My dog is called Sharo"' in found
     assert "Sofia" not in found
     assert "nothing about that" in asyncio.run(client_.dispatch_tool("recall", {"query": "quantum"}, ignore))
 

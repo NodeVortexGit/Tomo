@@ -28,6 +28,9 @@ DEFAULT_CONTEXT = 8192
 DEFAULT_KEEP_ALIVE = "1h"
 # The small Bulgarian model that proofreads Tomo's Bulgarian (grammar.py), on the CPU.
 DEFAULT_GRAMMAR_MODEL = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M"
+# The model that makes every chat findable by meaning, words and pictures
+# (archive.py), in Ollama on the CPU.
+DEFAULT_ARCHIVE_MODEL = "embeddinggemma-2"
 
 
 class LlmProvider(Enum):
@@ -90,6 +93,10 @@ class Config:
     # How memories are embedded for search: "ngram" (built in, offline,
     # language-independent) or "minilm" (ChromaDB's stock English model).
     embeddings: str = "ngram"
+    # Every chat's lines and pictures, findable by meaning, with their dates
+    # (archive.py), and the model that embeds them ("": none).
+    archive: bool = True
+    archive_model: str = DEFAULT_ARCHIVE_MODEL
 
     @property
     def chroma_dir(self) -> Path:
@@ -158,6 +165,8 @@ class Config:
             grammar_model=env_str("TOMO_GRAMMAR_MODEL") or DEFAULT_GRAMMAR_MODEL,
             wake_word=env_bool("TOMO_WAKE_WORD", True),
             embeddings=(env_str("TOMO_EMBEDDINGS") or "ngram").lower(),
+            archive=env_bool("TOMO_ARCHIVE", True),
+            archive_model=env_str("TOMO_ARCHIVE_MODEL") or DEFAULT_ARCHIVE_MODEL,
         )
 
     @classmethod
@@ -176,6 +185,7 @@ class Config:
             allow_screen=False,
             grammar=False,
             wake_word=False,
+            archive=False,
         )
 
     def redacted(self) -> str:
