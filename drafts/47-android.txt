@@ -1,0 +1,96 @@
+МОДУЛ: android/ (приложението за телефона)
+ЧАСТ: Телефонът — Kotlin, Jetpack Compose
+НАКРАТКО: Приложението за Android, което се свързва с Tomo на компютъра
+през Bluetooth: умаленият екран с малката Tomo, а под него — чатът.
+
+1. ЗА КАКВО СЛУЖИ
+Дистанционно за Tomo на компютъра, от другия край на стаята: същият чат,
+малката Tomo, която ходи както на работния плот, писане и снимки от
+телефона, разходка с докосване, нов чат и скриване встрани. Самото Tomo
+работи само на компютъра — приложението е прозорец към него (компютърната
+страна е в 46-tomo.phone).
+
+2. КАК РАБОТИ
+Сглобяване: Gradle 8.11.1 (gradlew), Android Gradle Plugin 8.7.3, Kotlin
+2.1, Compose BOM 2024.12; compileSdk и targetSdk 35, minSdk 28 (Android 9 —
+заради ImageDecoder); JVM 17. Версията за издаване е смалена с R8 и
+подписана с ключа за разработка. Хранилищата (settings.gradle.kts): Google,
+копието на Maven Central в Google и самият Maven Central — копието е
+първо, защото Central връща „429 Too Many Requests“ на споделените машини
+на GitHub.
+
+Екраните (ui/TomoApp.kt):
+  - горе: името, състоянието (точка и думи: „On <компютъра>“,
+    „Connecting…“, „Can't reach … — trying again“, „Not connected“…) и
+    менюто ⋮ („New chat“, „Hide at the side“ / „Come out“, „Choose another
+    computer“);
+  - сцената (Stage): умаленият екран на компютъра в неговите пропорции
+    (aspect от where) с пода отдолу, а върху него картинката ѝ (look) на
+    мястото ѝ (where), плъзгана 120 ms между две обновявания. Докосване →
+    walk(x) и кръгче на мястото. Докато няма връзка — бележка;
+  - чатът: обърнат LazyColumn (най-новото остава долу), балончетата и
+    цветовете като на компютъра, имената и часовете, снимките (кликване —
+    на цял екран), точките, докато Tomo мисли. Най-горните редове
+    избледняват под сцената;
+  - полето: „+“ (избирачът на снимки на системата, до 4), миниатюрите с ×,
+    текстът и „Send“ (само при връзка);
+  - настройката (Setup): разрешението за Bluetooth, включването му,
+    списъкът със сдвоените устройства (компютрите — отбелязани) и как се
+    сдвоява телефонът.
+
+Състоянието (TomoModel.kt, AndroidViewModel, изпълнява TomoUi):
+  - Status: NeedsPermission, NoBluetooth, BluetoothOff, ChooseComputer,
+    Connecting(failures), Connected;
+  - избраният компютър се помни (SharedPreferences); start() и stop() идват
+    от onStart и onStop на MainActivity, а връзката остава още KEEP_MS =
+    60 s, след като приложението се скрие;
+  - свързване: createRfcommSocketToServiceRecord(UUID-то на Tomo); при
+    неуспех — пак след 1, 2, 4, 8, 16 s, после на всеки MAX_WAIT_MS = 30 s;
+  - съобщенията от компютъра (Incoming) → редовете, черновата, thinking,
+    hidden, where, look (WebP → картинка) и снимките (кеш от 30; Picture:
+    Loading, Gone, Ready);
+  - say(text, uris): снимките се четат с ImageDecoder, смаляват се до
+    1600 px, прозрачното — върху бяло, JPEG с качество 85, base64.
+Връзката (Connection.kt): четене на редове (Dispatchers.IO), писане от
+отделна корутина, ping на всеки PING_MS = 15 s и затваряне след
+SILENT_MS = 40 s без нищо от компютъра (тогава моделът се свързва наново).
+Протоколът (Protocol.kt): Protocol (UUID-то, VERSION и съобщенията към
+компютъра), Role, Line и Incoming — Hello, Transcript, NewLine, Draft,
+Thinking, Hidden, Where, Look, Picture, Pong, Bye.
+
+Разрешения: BLUETOOTH_CONNECT (Android 12+) и BLUETOOTH (до Android 11).
+Без интернет, без местоположение, без достъп до файловете.
+
+3. ОСНОВНИ ФАЙЛОВЕ (app/src/main/java/dev/tomo/phone/)
+  Protocol.kt     — съобщенията и разчитането им
+  Connection.kt   — Bluetooth връзката: писане, ping, мълчание
+  TomoModel.kt    — състоянието, свързването, снимките
+  TomoUi.kt       — какво интерфейсът показва и какво може (за да може
+                    екранът да се рисува и с примерни данни)
+  MainActivity.kt — екранът; тъмните системни ленти
+  ui/TomoApp.kt   — интерфейсът; ui/Theme.kt — цветовете на чата на
+                    компютъра
+  res/            — името, цветовете, иконата (балонче с очи)
+
+4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
+Компютърната страна е tomo/phone.py (виж 46-tomo.phone) — протоколът е
+един и същ. Сглобява се в CI от задачата „Phone app (Android)“ (виж
+39-инсталиране-и-CI).
+
+5. ТЕСТОВЕ
+app/src/test/java/dev/tomo/phone/ProtocolTest.kt (7 теста): ред със
+снимка, целият чат, hello, мястото и картинката ѝ, снимка, която я няма,
+пропускането на непознатото, съобщенията, които телефонът праща.
+  cd android && ./gradlew testDebugUnitTest
+
+6. ЗА ЕКИПА
+- Сглобяване: cd android && ./gradlew assembleRelease (нужни са JDK 17 и
+  Android SDK 35; пътят до SDK — в local.properties или в ANDROID_HOME).
+- Ключът за разработка е различен на всеки компютър: APK от друг компютър
+  не се инсталира върху вече инсталирания — първо махнете стария. За
+  истински издания трябва постоянен ключ (keystore), пазен като тайна в
+  GitHub, а не в git.
+- Ново съобщение в протокола: Protocol.kt + phone.py + тестовете от двете
+  страни.
+- Тежката работа (Bluetooth, декодиране на снимки) е извън главната нишка
+  — екранът не бива да чака.

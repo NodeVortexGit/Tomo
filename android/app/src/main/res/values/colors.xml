@@ -1,0 +1,5 @@
+<resources>
+    <!-- As on the computer: the chat window's background, and the accent. -->
+    <color name="background">#FF141C22</color>
+    <color name="accent">#FF78E6F0</color>
+</resources>

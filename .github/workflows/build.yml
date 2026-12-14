@@ -1,6 +1,7 @@
 # Tests on Linux and Windows; on Windows, also the installer,
-# Tomo-Setup-<version>.exe — kept as a build artifact, and attached to the
-# GitHub release when a version tag (v0.2.0, …) is pushed.
+# Tomo-Setup-<version>.exe; and the phone app, Tomo-phone.apk (android/) —
+# both kept as build artifacts, and attached to the GitHub release when a
+# version tag (v0.2.0, …) is pushed.
 #
 # The tests need only Tomo's own packages (the speech and camera extras stay
 # out: the tests don't use them). Tests that need a graphics card skip
@@ -36,9 +37,81 @@ jobs:
       - name: Tests
         run: uv run --no-sync pytest -q
 
+  ollama:
+    name: The installer's scripts work — Ollama, the archive's model, Tomo's Python (Windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: The installer's scripts parse in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          foreach ($script in Get-ChildItem packaging/windows/*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Host "$($script.Name): $_" }; throw "$($script.Name) doesn't parse" }
+          }
+      - name: get-model.ps1 installs Ollama, sets it up and starts it (without the models)
+        shell: powershell
+        timeout-minutes: 15
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File packaging/windows/get-model.ps1 -NoModels
+          if ($LASTEXITCODE -ne 0) { throw "get-model.ps1 failed" }
+          $ollama = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
+          if (-not (Test-Path $ollama)) { throw "ollama.exe isn't installed" }
+          & $ollama --version
+          foreach ($name in "LLAMA_ARG_CACHE_RAM", "LLAMA_ARG_CTX_CHECKPOINTS") {
+            if (-not [Environment]::GetEnvironmentVariable($name, "User")) { throw "$name wasn't set" }
+          }
+      - name: The archive's model, there, embeds a line and a picture (EmbeddingGemma 2, on the CPU)
+        shell: powershell
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = "Continue"  # ollama.exe writes its progress to the error stream
+          $ollama = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
+          & $ollama list *> $null
+          if ($LASTEXITCODE -ne 0) { Start-Process -FilePath $ollama -ArgumentList "serve" -WindowStyle Hidden; Start-Sleep -Seconds 5 }
+          & $ollama pull embeddinggemma-2 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "embeddinggemma-2 didn't download" }
+          # A picture as Tomo sends one: a JPEG, in base64.
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap 320, 240
+          $drawing = [System.Drawing.Graphics]::FromImage($bitmap)
+          $drawing.Clear([System.Drawing.Color]::SkyBlue)
+          $drawing.FillEllipse([System.Drawing.Brushes]::Gold, 110, 50, 100, 100)
+          $drawing.Dispose()
+          $jpeg = New-Object System.IO.MemoryStream
+          $bitmap.Save($jpeg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          $image = [Convert]::ToBase64String($jpeg.ToArray())
+          $url = "http://127.0.0.1:11434/api/embed"
+          $line = '{"model":"embeddinggemma-2","input":["title: none | text: I bought cheese, it is in the fridge"],"options":{"num_gpu":0}}'
+          $picture = '{"model":"embeddinggemma-2","input":[{"image":"' + $image + '"}],"options":{"num_gpu":0}}'
+          $said = Invoke-RestMethod -Uri $url -Method Post -Body $line -ContentType "application/json" -TimeoutSec 600 -ErrorAction Stop
+          $seen = Invoke-RestMethod -Uri $url -Method Post -Body $picture -ContentType "application/json" -TimeoutSec 600 -ErrorAction Stop
+          $a = $said.embeddings[0]; $b = $seen.embeddings[0]
+          if ($a.Count -lt 128 -or $a.Count -ne $b.Count) { throw "unexpected vectors: $($a.Count) and $($b.Count) numbers" }
+          Write-Host "$(& $ollama --version) embeds a line and a picture: $($a.Count) numbers each"
+      - name: setup.ps1 sets up Tomo's Python as the installer lays Tomo out, and every package imports
+        shell: powershell
+        timeout-minutes: 30
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP "Tomo"
+          New-Item -ItemType Directory -Force -Path "$app\tools" | Out-Null
+          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip -UseBasicParsing
+          Expand-Archive uv.zip -DestinationPath "$app\tools" -Force
+          Copy-Item -Recurse tomo, scripts, assets -Destination $app
+          Copy-Item pyproject.toml, packaging/windows/setup.ps1 -Destination $app
+          Move-Item "$app\setup.ps1" "$app\tools\setup.ps1"
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$app\tools\setup.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed" }
+          Push-Location $app
+          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech; print('All of Tomo imports; torch', torch.__version__)"
+          $imported = $LASTEXITCODE
+          Pop-Location
+          if ($imported -ne 0) { throw "Tomo's packages don't all import" }
+
   installer:
     name: Windows installer
-    needs: test
+    needs: [test, ollama]
     runs-on: windows-2022
     permissions:
       contents: write # to attach the installer to a release
@@ -73,3 +146,35 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: packaging/windows/Output/*.exe
+
+  android:
+    name: Phone app (Android)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to attach the APK to a release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: The app's tests, and the APK
+        working-directory: android
+        run: ./gradlew --console=plain testDebugUnitTest assembleRelease
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk Tomo-phone.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tomo-phone-android
+          path: Tomo-phone.apk
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Tomo-phone.apk

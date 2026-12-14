@@ -13,6 +13,7 @@ dependencies = [
     "numpy>=1.26",
     "spylls>=0.1.7",         # the Bulgarian dictionary that proofreading checks words against (grammar.py)
     "pillow>=10",            # textures, screenshots
+    "jeepney>=0.8; sys_platform == 'linux'",  # the phone app's link on Linux: Bluetooth through BlueZ (phone.py)
     # The body
     "glfw>=2.7",             # the window
     "moderngl>=5.10",        # OpenGL drawing

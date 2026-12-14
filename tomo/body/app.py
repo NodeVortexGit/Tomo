@@ -3,7 +3,8 @@ physics, the pose, the drawing.
 
 :class:`App` owns the window and everything in it. A frame:
 
-1. drain the brain's messages and hand each to whoever acts on it;
+1. drain the brain's messages and hand each to whoever acts on it (and
+   to the phone, if one's connected: phone.py), then do what the phone asked;
 2. finish loading a character, if one was being read in the background;
 3. the mouse: pick her up, throw her, click her (opens the chat),
    right-click her (a menu: the chat, hiding at the side);
@@ -13,8 +14,9 @@ physics, the pose, the drawing.
    hanging from it (control.py) — telling the brain where her hands are;
 5. place her on screen — or, during a health round, big in the middle as
    the user's mirror — then pose her bones and face and swing her hair;
-6. draw her, then the interface (chat, lock screen card),
-   and give the pointer the shape it asks for (an I-beam over text);
+6. draw her — and, a few times a second, small for the phone — then the
+   interface (chat, lock screen card), and give the pointer the shape it
+   asks for (an I-beam over text);
 7. show the frame: at the display's rate while anything moves, 24 a second
    at rest.
 """
@@ -36,13 +38,14 @@ from imgui_bundle import imgui
 from .. import events
 from ..brain import BrainHandle
 from ..events import SetHidden, Shutdown
+from ..phone import LOOK_PX, LOOK_SCALE, Link
 from . import vrm
 from .animation import Animator, Rig, animate_face, pose_body
 from .chat import ChatState, Phase
 from .control import Control, panic_pressed_anywhere
 from .mathx import IDENTITY, Quat, Vec2, compose, qmul, qslerp, qaxis
 from .movement import (CROUCH_DROP, DRAG_THRESHOLD, SIT_DROP, TURN_RATE, Locomotion, Stance, approach, body_size)
-from .renderer import Renderer, View
+from .renderer import Framed, Renderer, View
 from .skeleton import Skeleton
 from .springs import SpringSpec, Springs
 from .ui import Ui
@@ -54,6 +57,7 @@ log = logging.getLogger(__name__)
 HEIGHT_PX = 320.0  # her height on screen, logical px
 MIRROR_HEIGHT = 0.62  # her height while she mirrors the user, a share of the screen's
 LEG_SHARE = 0.48  # the legs' share of her height: how far she comes down with the user's hips
+PHONE_FRAME = 1.3  # her picture for the phone: a square this many times her height, around her middle
 GRAB_MARGIN = 4.0  # px around her box that still catch the mouse
 # Hidden, she lies at the right edge of the screen, this far down it (a share
 # of its height), with this much of her showing (a share of her height): her
@@ -98,6 +102,8 @@ class Character:
     facing: float = 0.0  # +1 right, -1 left, 0 the viewer
     yaw: Quat = IDENTITY  # the turn she's showing, easing toward ``facing``
     screen_rect: tuple[float, float, float, float] | None = None  # logical px: what the mouse can grab
+    middle: Vec2 | None = None  # logical px: the middle of her body as it stands (for the phone)
+    shown: float = HEIGHT_PX  # her height on screen, px
 
 
 @dataclass
@@ -174,8 +180,10 @@ class Frame:
 
 
 class App:
-    def __init__(self, brain: BrainHandle) -> None:
+    def __init__(self, brain: BrainHandle, phone: Link | None = None) -> None:
         self.brain = brain
+        self.phone = phone  # the link to the phone app (None: off)
+        self.small: moderngl.Framebuffer | None = None  # where she's drawn for the phone
         self.session = Session.detect()
         self.session.log_notes()
         self.window = Window(self.session)
@@ -373,6 +381,10 @@ class App:
         busy = False
         for event in self.brain.poll():
             self.dispatch(event)
+            if self.phone is not None:
+                self.phone.observe(event)
+        if self.phone is not None:
+            self.from_phone()
         self.finish_loading()
         width, height = self.window.logical_size()
         arena = Vec2(width, height)
@@ -434,6 +446,9 @@ class App:
             self.ctx.clear(0.0, 0.0, 0.0, 0.0, depth=1.0)
         if c is not None:
             self.renderer.draw(c.gpu, c.skeleton, View(width, height), self.clock)
+            if self.phone is not None and self.to_phone(c, arena):
+                self.ctx.screen.use()
+                self.ctx.viewport = (0, 0, fb_w, fb_h)
 
         self.ui.begin(width, height, scale, dt)
         if not locked:
@@ -520,6 +535,7 @@ class App:
             c.yaw, c.facing, c.screen_rect = IDENTITY, 0.0, None
             s = height / model_height
             c.skeleton.root = compose(to_world(arena, feet), IDENTITY, (s, s, s))
+            c.middle, c.shown = middle_of(c, arena), height
             return
         turn = qaxis((0.0, 1.0, 0.0), c.facing * math.pi / 2)
         c.yaw = qslerp(c.yaw, turn, min(TURN_RATE * dt, 1.0))
@@ -533,6 +549,47 @@ class App:
         xs = world[:, 0] + arena.x * 0.5
         ys = arena.y * 0.5 - world[:, 1]
         c.screen_rect = (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
+        c.middle, c.shown = middle_of(c, arena), HEIGHT_PX
+
+    # ---- the phone (phone.py) ------------------------------------------------------------------
+
+    def from_phone(self) -> None:
+        """What the phone asked for, done as if asked here."""
+        for request in self.phone.commands():
+            kind = request["type"]
+            if kind == "say":
+                self.brain.send(events.UserMessage(request["text"], request["images"]))
+            elif kind == "walk":
+                if self.corner.wanted:  # out from the side first
+                    self.corner.wanted = self.chat.hidden = False
+                    self.brain.send(SetHidden(False))
+                self.dispatch(events.WalkTo(request["x"]))
+            elif kind == "new_chat":
+                self.brain.send(events.NewChat())
+            elif kind == "hide":
+                self.brain.send(SetHidden(request["on"]))
+            else:
+                log.info("phone %s: %s", kind, request.get("name", ""))
+
+    def to_phone(self, c: Character, arena: Vec2) -> bool:
+        """Tell the phone where she is and, when it wants one, draw her for it:
+        a square around her middle, on a framebuffer of its own (True: drawn,
+        so the screen's framebuffer is to be bound again)."""
+        if c.middle is None or arena.x <= 0.0 or arena.y <= 0.0:
+            return False
+        side = c.shown * PHONE_FRAME
+        self.phone.send_where(c.middle.x / arena.x, c.middle.y / arena.y, side / arena.y, arena.x / arena.y)
+        if not self.phone.wants_look():
+            return False
+        if self.small is None:
+            px = LOOK_PX * LOOK_SCALE
+            self.small = self.ctx.simple_framebuffer((px, px), components=4)
+        self.small.use()
+        self.small.clear(0.0, 0.0, 0.0, 0.0, depth=1.0)
+        x, y, _ = to_world(arena, c.middle)
+        self.renderer.draw(c.gpu, c.skeleton, Framed(arena.x, arena.y, x, y, side), self.clock, framebuffer=self.small)
+        self.phone.send_look(self.small.read(components=4, alignment=1))
+        return True
 
     def wants_mouse(self, width: float, height: float) -> bool:
         """Whether the pointer is over something of Tomo's (her, the chat) —
@@ -555,6 +612,14 @@ class App:
 
 def inside(rect, p: Vec2) -> bool:
     return rect is not None and rect[0] <= p.x <= rect[2] and rect[1] <= p.y <= rect[3]
+
+
+def middle_of(c: Character, arena: Vec2) -> Vec2:
+    """The middle of her body's box (as she stands, so it doesn't sway with
+    her arms) on screen, logical px."""
+    lo, hi = c.bounds
+    x, y, _z, _w = c.skeleton.root @ np.array([(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5, 1.0])
+    return Vec2(float(x) + arena.x * 0.5, arena.y * 0.5 - float(y))
 
 
 def to_world(arena: Vec2, p: Vec2) -> tuple[float, float, float]:

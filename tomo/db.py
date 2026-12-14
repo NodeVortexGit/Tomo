@@ -1,7 +1,7 @@
 """Long-term memory, in ChromaDB.
 
 What lets the assistant remember preferences and facts across restarts, and
-pull them back out before answering. Six collections:
+pull them back out before answering. Seven collections:
 
   preferences  key → value the user set or the AI inferred ("name" → "Alex")
   memories     free-form facts worth keeping, each with an importance, and an
@@ -13,6 +13,9 @@ pull them back out before answering. Six collections:
   characters   the VRM models on offer, which one is showing, and each
                one's voice (male or female, as the model chose it)
   snapshots    cached OS scans (the app catalogue), with a fingerprint
+  archive      every line and every picture of every chat, findable by
+               meaning: embedded by EmbeddingGemma 2, with the date, time
+               and year each was said (built by archive.py)
 
 Preferences and memories belong to no chat: what Tomo knows about the user
 holds in every chat, new ones too.
@@ -20,9 +23,10 @@ holds in every chat, new ones too.
 Memories are embedded with a small built-in character-n-gram embedding:
 offline, instant, and it works for Bulgarian as well as English (word forms
 share their n-grams). ``TOMO_EMBEDDINGS=minilm`` uses ChromaDB's stock
-English model instead (a one-time ~80 MB download). The other collections
-are looked up by id or by fields, never by meaning, and get a constant
-placeholder vector.
+English model instead (a one-time ~80 MB download). The archive's vectors
+come from EmbeddingGemma 2 (archive.py). The other collections are looked
+up by id or by fields, never by meaning, and get a constant placeholder
+vector.
 
 The Rust version kept all this in SQLite (``memory.sqlite3``): the first
 start of this version moves it over, once.
@@ -120,6 +124,7 @@ class Store:
         self.chats = collection("chats")
         self.characters = collection("characters")
         self.snapshots = collection("snapshots")
+        self.archive = collection("archive")
         self.memories = collection("memories", embedding=embeddings)
         # A collection keeps the embedding it was made with.
         self._embedding = (self.memories.metadata or {}).get("embedding", "ngram")
@@ -318,6 +323,74 @@ class Store:
                 scored.append((score, int(meta["seq"]), _line(meta, text), str(meta.get("chat") or "")))
         scored.sort(key=lambda s: (-s[0], -s[1]))
         return [(line, chat) for _, _, line, chat in scored[:limit]]
+
+    def messages_after(self, seq: int, limit: int) -> list[tuple[int, str, ChatLine]]:
+        """The lines kept after line number ``seq``, in order, at most
+        ``limit`` of them: each with its number and its chat."""
+        with self._lock:
+            got = self.messages.get(where={"seq": {"$gt": seq}})
+        rows = sorted(zip(got["metadatas"], got["documents"]), key=lambda r: int(r[0]["seq"]))[:limit]
+        return [(int(m["seq"]), str(m.get("chat") or ""), _line(m, d)) for m, d in rows]
+
+    def messages_between(self, start_ms: int, end_ms: int, limit: int) -> list[tuple[ChatLine, str]]:
+        """The lines said from ``start_ms`` up to (not at) ``end_ms``, in
+        order — the first ``limit`` of them — each with its chat."""
+        with self._lock:
+            got = self.messages.get(where={"$and": [{"at_ms": {"$gte": start_ms}}, {"at_ms": {"$lt": end_ms}}]})
+        rows = sorted(zip(got["metadatas"], got["documents"]), key=lambda r: int(r[0]["seq"]))[:limit]
+        return [(_line(m, d), str(m.get("chat") or "")) for m, d in rows]
+
+    def pictures_in_use(self) -> set[str]:
+        """The files of every picture in the chats kept (Tomo's copies)."""
+        with self._lock:
+            metas = self.messages.get(include=["metadatas"])["metadatas"]
+        return {picture.path for meta in metas for picture in _attachments(meta.get("attachments"))}
+
+    # ---- the archive (archive.py) --------------------------------------------------
+
+    def archive_put(self, ids: list[str], vectors: list[list[float]], documents: list[str],
+                    metadatas: list[dict]) -> None:
+        """Add (or replace) the archive's records."""
+        with self._lock:
+            for start in range(0, len(ids), BATCH):
+                end = start + BATCH
+                self.archive.upsert(ids=ids[start:end], embeddings=vectors[start:end], documents=documents[start:end],
+                                    metadatas=metadatas[start:end])
+
+    def archive_search(self, vector: list[float], limit: int, where: dict | None = None
+                       ) -> list[tuple[str, dict, float]]:
+        """The archive's ``limit`` records nearest ``vector`` (of those that
+        match ``where``), the nearest first: each one's words, its fields,
+        and how alike they are (cosine similarity: 1 is the same)."""
+        with self._lock:
+            if self.archive.count() == 0:
+                return []
+            got = self.archive.query(query_embeddings=[vector], n_results=limit, where=where)
+        return [(d or "", m, 1.0 - float(distance))
+                for d, m, distance in zip(got["documents"][0], got["metadatas"][0], got["distances"][0])]
+
+    def archive_find(self, where: dict, limit: int = 20) -> list[tuple[str, dict]]:
+        """Up to ``limit`` of the archive's records that match ``where``: each
+        one's words and its fields."""
+        with self._lock:
+            got = self.archive.get(where=where, limit=limit, include=["documents", "metadatas"])
+        return [(d or "", m) for d, m in zip(got["documents"], got["metadatas"])]
+
+    def archive_count(self, where: dict | None = None) -> int:
+        with self._lock:
+            return len(self.archive.get(where=where, include=[])["ids"]) if where else self.archive.count()
+
+    def archive_forget(self, chat: str) -> None:
+        """Take a deleted chat's lines and pictures out of the archive."""
+        with self._lock:
+            self.archive.delete(where={"chat": chat})
+
+    def archive_clear(self) -> None:
+        """Empty the archive (vectors from another model don't mix)."""
+        with self._lock:
+            ids = self.archive.get(include=[])["ids"]
+            for start in range(0, len(ids), BATCH):
+                self.archive.delete(ids=ids[start:start + BATCH])
 
     def split_into_chats(self, gap_ms: int = CHAT_GAP_MS) -> int:
         """Earlier versions kept one long transcript: give its lines chats —

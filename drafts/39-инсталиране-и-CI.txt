@@ -1,12 +1,15 @@
 МОДУЛ: pyproject.toml, .env.example, install.sh, packaging/windows/,
-       .github/workflows/build.yml
+       .github/workflows/build.yml (а за приложението на телефона —
+       android/, виж 47-android)
 ЧАСТ: Инсталиране, пакети, настройки и CI
 НАКРАТКО: Как Tomo се инсталира на Windows и Linux, какви пакети ползва и
 как GitHub проверява и сглобява всичко.
 
 1. pyproject.toml — ПАКЕТИТЕ
   Основни (мозък + тяло): httpx, python-dotenv, chromadb, numpy, spylls,
-    pillow, glfw, moderngl, imgui-bundle.
+    pillow, glfw, moderngl, imgui-bundle; само в Linux и jeepney (връзката
+    с телефона минава през BlueZ по D-Bus — phone.py; в Windows Bluetooth
+    сокетите са в самия Python).
   Допълнения:
     speech — piper-tts, torch, torchaudio, soundfile, miocodec (от GitHub, на
              фиксиран commit), vosk, onnx-asr[cpu,hub], sounddevice (без Linux);
@@ -23,48 +26,79 @@
 
 2. .env.example — ОБРАЗЕЦЪТ НА НАСТРОЙКИТЕ
 Всяка настройка с обяснение (виж 02-tomo.config и docs/archive.md, раздел 5).
-Инсталаторите го копират като .env, ако такъв още няма.
+Инсталаторите го копират като .env, ако такъв още няма. Нови: TOMO_ARCHIVE
+(архивът на чатовете, вкл.), TOMO_ARCHIVE_MODEL (embeddinggemma-2; друг модел
+започва архива отначало) и TOMO_PHONE (връзката с телефона, вкл.).
 
 3. WINDOWS — packaging/windows/
   tomo.iss      — Inno Setup 6: инсталира за текущия потребител (без
                   администраторски права) в %LOCALAPPDATA%\Programs\Tomo:
                   кода (tomo/, scripts/), моделите на персонажите,
-                  pyproject.toml, README.md, LICENSE, .env и uv.exe.
+                  pyproject.toml, README.md, LICENSE, .env, речника за
+                  българския (assets/grammar), uv.exe и двата скрипта по-долу.
+                  Две отметки (задачи), и двете включени:
+                    models — гласът, „Hey Tomo“ и камерата (около 2 GB);
+                    model  — Ollama и трите модела (около 12 GB).
                   Преки пътища: Tomo (.venv\Scripts\pythonw.exe -m tomo),
-                  „Set up Tomo's voice and camera“, „Download a model for
-                  Tomo“, „Tomo settings“ (.env в Notepad); по избор на
+                  „Set up Tomo's voice and camera“, „Download Tomo's
+                  models“, „Tomo settings“ (.env в Notepad); по избор на
                   работния плот и при влизане. При деинсталиране се трият
                   .venv и __pycache__, а .env остава.
-  setup.ps1     — създава .venv с uv (Python 3.12, изтегля се от uv) и
+  setup.ps1     — първо проверява за Microsoft Visual C++ runtime (поне
+                  14.40 — паметта, чатът и гласовете без него не тръгват) и
+                  ако липсва или е стар, го изтегля от Microsoft и го
+                  инсталира (Windows пита веднъж за разрешение); после
+                  създава .venv с uv (Python 3.12, изтегля се от uv) и
                   инсталира пакетите (--extra all); с -Models изтегля и
                   моделите (setup_models.py). Може да се пусне отново за
                   поправка.
-  get-model.ps1 — изтегля модела на Tomo за Ollama (по подразбиране
-                  gemma4:12b-it-qat, около 7,2 GB) и за Gemma 4 задава на
-                  потребителя LLAMA_ARG_CACHE_RAM=0 и
-                  LLAMA_ARG_CTX_CHECKPOINTS=4 (после Ollama се рестартира
-                  веднъж); без Ollama отваря страницата за изтегляне.
+  get-model.ps1 — инсталира Ollama тихо, за текущия потребител (без
+                  администраторски права), ако го няма, или го обновява, ако
+                  е по-стар от нужния (0.30.5); задава на потребителя
+                  LLAMA_ARG_CACHE_RAM=0 и LLAMA_ARG_CTX_CHECKPOINTS=4
+                  (без тях Gemma 4 може да блокира за минути), рестартира
+                  Ollama и изтегля трите модела: gemma4:12b-it-qat (мозъкът),
+                  BgGPT-Gemma-3-4B (проверката на българския) и
+                  embeddinggemma-2 (архивът на чатовете). Може да се пусне
+                  отново — каквото вече го има, остава. С -NoModels прави
+                  всичко без моделите (за CI).
 
 4. LINUX — install.sh
   .env от образеца → системни пакети (apt / dnf / pacman / zypper: Python,
   OpenGL, звук, grim, zenity, xdotool, wl-clipboard и xclip — за
   поставянето на снимки в чата) → .venv (uv или venv+pip) с всички
-  пакети → моделите → проверка за Ollama/LM Studio (предлага модел) →
+  пакети → моделите → проверка за Ollama/LM Studio (предлага модела на
+  Tomo и BgGPT, после отделно embeddinggemma-2 за архива — около 1,3 GB) →
   запис в менюто с приложения (~/.local/share/applications/tomo.desktop).
   Опции: TOMO_SKIP_SYSDEPS=1, TOMO_SKIP_MODELS=1, TOMO_MODEL=… (по
   подразбиране gemma4:12b-it-qat; за Gemma 4 напомня как да се зададат
   двете настройки на Ollama в systemd).
 
 5. CI — .github/workflows/build.yml
+  Пуска се при всяко изпращане (във всеки клон), при етикет v*, при pull
+  request и ръчно. Четири задачи:
   test      — на ubuntu-24.04 и windows-2022: uv, Python 3.12, основните
               пакети + pytest (без тежките speech/camera), всички тестове.
-  installer — на Windows, след успешни тестове: изтегля uv.exe, сглобява
-              Tomo-Setup-<версия>.exe с Inno Setup (версията е от
+  ollama    — на Windows: скриптовете на инсталатора наистина работят —
+              парсват се в Windows PowerShell 5.1, get-model.ps1 -NoModels
+              инсталира и пуска Ollama, embeddinggemma-2 прави вектор на
+              реплика и на снимка, setup.ps1 подрежда Python както
+              инсталаторът и всеки пакет се импортира.
+  installer — на Windows, след успешни test и ollama: изтегля uv.exe,
+              сглобява Tomo-Setup-<версия>.exe с Inno Setup (версията е от
               pyproject.toml или от етикета v*), качва го като артефакт и
               при етикет v* го прикача към издание (release).
+  android   — на ubuntu-24.04 с Java 17: тестовете на приложението и
+              подписаният APK (./gradlew testDebugUnitTest
+              assembleRelease); качва Tomo-phone.apk като артефакт и при
+              етикет v* го прикача към изданието.
 
 6. ЗА ЕКИПА
 - Нова зависимост: добавете я в pyproject.toml в правилната група; ако е
   нужна на помощен скрипт — в speech или camera.
-- Нова версия: сменете version в pyproject.toml и tomo/__init__.py, после
-  етикет vX.Y.Z.
+- Нова версия: сменете version в pyproject.toml и tomo/__init__.py (и
+  versionName/versionCode в android/app/build.gradle.kts), после етикет
+  vX.Y.Z.
+- Изтеглянията на Gradle минават първо през огледалото на Google за Maven
+  Central (android/settings.gradle.kts): самият Maven Central понякога
+  връща HTTP 429 на машините на GitHub.
