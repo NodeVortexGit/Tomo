@@ -72,8 +72,12 @@ OpenAI-съвместимият (/v1/chat/completions). ollama_request/openai_re
   - HOW YOU TALK: отговорите се четат на глас (едно-две изречения, без
     markdown); английски или български според последната реплика;
   - MEMORY, SCREEN AND IMAGES: паметта (важи във всеки чат; recall търси и
-    в предишните чатове), погледът към екрана, жестовете, бележките към
-    снимките;
+    в предишните чатове), архивът (всяка реплика и снимка от предишните
+    чатове е пазена с датата: отговаря от бележката „From your earlier
+    chats“, като казва кога е било — „on 1 April you told me…“ — и показва
+    снимка с show_picture; за нещата, плановете и миналото на потребителя
+    вика recall, ако с въпроса не е дошло нищо), погледът към екрана,
+    жестовете, бележките към снимките;
   - накрая предпочитанията, най-важните спомени, превключвателите, кой
     персонаж е показан и с какъв глас, и „answer in Bulgarian/English“
     според езика на въпроса (при съобщение само със снимки — според
@@ -124,7 +128,29 @@ OPEN, а set_volume — прочетения звук.
 8000 знака), с единствен инструмент remember; новите факти, които паметта
 още не знае (db.knows), се записват. Проверено с истинския модел
 (gemma4:12b) върху копие на истинската памет. recall търси и в репликите на
-всички чатове (db.search_messages) — „From your chats:“ с датата.
+всички чатове — „From your chats, the oldest first:“ с датата (виж по-долу).
+
+Архивът на предишните чатове (self.archive — Archive от 45-tomo.archive;
+без него — само по думи). Всеки ход, преди модела, respond() пита
+archive.related(текст, чат, от кога е видимата част на чата): какво от
+другите чатове (и от по-старата част на този) ясно се отнася до
+съобщението; ако моделът на архива не отговори до 3 s, ходът не чака и
+продължава без бележка. earlier() го превръща в бележка към съобщението:
+„(From your earlier chats — use them only if they help with this message:
+…)“ — най-старото първо, с пълна дата и час, кой го е казал; снимките са
+P1, P2… и отиват при модела като снимки (TurnPictures пази имената за хода).
+След нея винаги „(It's <ден, дата, час> now.)“, за да може моделът да казва
+„преди два месеца“. Бележките са към съобщението, не в системния текст, за
+да остане той в кеша на сървъра.
+  show_picture(name) — моделът показва P1/P2… с отговора си; take_shown()
+    ги дава на мозъка веднъж, а репликата на Tomo ги носи в чата. В
+    следващите ходове такава снимка е само бележка („You showed the user
+    the picture the user sent on …“), не се праща отново.
+  recall(query, from, to) — search_chats(): първо archive.search (по смисъл,
+    и снимките; from/to са дни ГГГГ-ММ-ДД — day_bounds), после по думи
+    (db.search_messages); без query, а с дати — какво е казано тогава
+    (db.messages_between). Намерените снимки моделът вижда след
+    инструментите (to_see).
 
 Снимките в разговора (conversation): бележките на всяка снимка (път,
 метаданни — 18-tomo.attachments) стоят в текста на репликата ѝ, номерирани
@@ -167,8 +193,8 @@ change_character. Проверено с истинския модел: 6 от 6 
 който завършва с инструменти или се връща, се оттегля: on_text("", False).
 
 Изпълнение на инструментите (dispatch_tool): виж Приложение А в docs/archive.md —
-execute_command, remember, set_preference, recall, walk_to, express,
-animate, change_character, set_voice, list_apps, open_app, close_app,
+execute_command, remember, set_preference, recall, show_picture, walk_to,
+express, animate, change_character, set_voice, list_apps, open_app, close_app,
 window_state, hide, click_at, type_text, set_volume, look_at_screen,
 find_on_screen (+ toggle_system в Linux). hide(on) скрива персонажа встрани
 (или го връща) и
@@ -177,10 +203,14 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
   AiClient(cfg, db, executor, catalog, control_allowed, http=None,
-           body=None)
+           body=None, archive=None)
     .respond(text, ui, images=(), chat=None) — един ход; ui е функцията,
                           която праща BrainToUi; images са Attachment-и;
                           chat — текущият чат
+    .archive            — архивът на чатовете (brain го задава при
+                          стартиране; None — recall търси само по думи)
+    .take_shown()       — снимките от стари чатове, показани с отговора
+    .search_chats(query, start, end) — търсенето на recall в чатовете
     .open_app, .open_through_start, .close_app, .close_window — с мишката
     .hands(ui)          — Hands за хода (hands.py)
     .remember_chat(lines) — прочитане на напуснат чат за трайни факти
@@ -191,7 +221,9 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
     .system_prompt(language), .run_tool_loop, .chat, .dispatch_tool,
     .screenshot         — снимка на екрана, винаги обявена в чата
   SharedCatalog         — нишково-безопасен достъп до каталога с приложения
-  Помощни: server_candidates, pick_model, billions, conversation,
+  TurnPictures          — снимките от стари чатове в хода: имената им (P1,
+                          P2…), показаните и тези за модела
+  Помощни: server_candidates, pick_model, billions, conversation, earlier,
     tool_specs, tool_names, tidy, launch_line…
   Константи: MODEL_CONTEXT = 12 (реплики от чата за модела),
     MAX_REPLY_TOKENS = 1024, TEMPERATURE = 0.7, TOO_SMALL_FOR_TOOLS = 1.5
@@ -200,9 +232,9 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
     MEMORY_PASS, MEMORY_PASS_LINES = 80, MEMORY_PASS_CHARS = 8000.
 
 4. ВРЪЗКИ
-Използва: db (памет), commands (Executor), apps (каталог), hands (мишката),
-desktop (прозорците, „Старт“), volume, screen, attachments, sysinfo,
-characters, language, events, config.
+Използва: db (памет), archive (стари чатове по смисъл), commands (Executor),
+apps (каталог), hands (мишката), desktop (прозорците, „Старт“), volume,
+screen, attachments, sysinfo, characters, language, events, config.
 Използва се от: brain, ask.
 
 5. ТЕСТОВЕ
@@ -221,6 +253,8 @@ OPEN“; отварянето през менюто „Старт“ (кликв
 без Start-Process) и директно, ако менюто не е отворено (нищо не се изписва)
 или не показва приложението; hide; recall в предишните чатове; прочитането
 на напуснат чат (без повторения на известното) и ChatMemory.
+Архивът в хода (бележката, снимките, show_picture, recall между дати) —
+в tests/test_archive.py.
 
 6. ЗА ЕКИПА
 - Бърза проверка с истинския модел: python -m tomo ask --run "въпрос".

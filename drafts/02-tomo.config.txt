@@ -5,7 +5,8 @@
 
 1. ЗА КАКВО СЛУЖИ
 Едно място за всички настройки: кой сървър и модел да се използва, гласовете,
-персонажът, папките, превключвателите за безопасност, паметта.
+персонажът, папките, превключвателите за безопасност, паметта, архивът на
+чатовете и връзката с телефона.
 
 2. КАК РАБОТИ
 Приоритет (от най-силния): истинските променливи на средата → файлът .env в
@@ -31,11 +32,19 @@ python-dotenv зарежда .env, без да презаписва вече з�
                        проверката на българския и малкият ѝ модел),
                        allow_screen, use_mouse (TOMO_USE_MOUSE: дали Tomo отваря и затваря
                        приложения с мишката, пред очите на потребителя),
-                       wake_word, embeddings ("ngram").
+                       wake_word, embeddings ("ngram"),
+                       archive (TOMO_ARCHIVE, True: архивът на всички
+                       чатове), archive_model (TOMO_ARCHIVE_MODEL,
+                       DEFAULT_ARCHIVE_MODEL = "embeddinggemma-2": моделът
+                       в Ollama, който прави векторите му),
+                       phone (TOMO_PHONE, True: връзката с телефона).
   Config.load(root)     — чете всичко.
-  Config.for_tests(root) — всичко в тестова папка, нищо от средата.
+  Config.for_tests(root) — всичко в тестова папка, нищо от средата; архивът
+                          и телефонът са изключени (test_archive включва
+                          архива с фалшив модел, а test_phone създава
+                          връзката сам, по TCP).
   Config.redacted()     — текст за журнала (без API ключа).
-  Config.chroma_dir     — <данни>/chroma (паметта).
+  Config.chroma_dir     — <данни>/chroma (паметта и архивът на чатовете).
   Config.legacy_sqlite  — <данни>/memory.sqlite3 (старата памет за пренасяне).
   default_data_dir()    — TOMO_DATA_DIR, иначе %APPDATA%\tomo\tomo\data
                           (Windows) или ~/.local/share/tomo (Linux).
@@ -45,7 +54,8 @@ python-dotenv зарежда .env, без да презаписва вече з�
 Използва се от почти всички модули на мозъка и от __main__, ask.
 
 5. ТЕСТОВЕ
-Косвено — Config.for_tests() се използва в test_db, test_ai, test_basics.
+Косвено — Config.for_tests() се използва в test_db, test_ai, test_basics,
+test_archive.
 
 6. ЗА ЕКИПА
 - Нова настройка: добавете поле в Config, прочетете я в load(), опишете я в

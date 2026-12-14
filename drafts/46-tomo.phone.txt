@@ -1,0 +1,128 @@
+МОДУЛ: tomo/phone.py
+ЧАСТ: Тяло (кодът е в tomo/) — връзката с телефона
+НАКРАТКО: Bluetooth връзка с приложението за Android: телефонът вижда чата
+и малката Tomo, а може да пише, да праща снимки, да я праща да ходи, да
+започва нов чат и да я скрива.
+
+1. ЗА КАКВО СЛУЖИ
+За да се ползва Tomo от другия край на стаята. Телефонът показва чата
+така, както го показва компютърът — всеки ред със снимките му и отговора,
+докато се пише, — а отгоре умаления екран на компютъра, по който малката
+Tomo ходи така, както по работния плот: картинка, нарисувана от компютъра
+точно такава, каквато е тя в момента, няколко пъти в секунда, и къде е.
+Написаното на телефона (и снимките от него) отива при Tomo, сякаш е
+написано в чата; докосване на умаления екран я праща да отиде там.
+Приложението е описано в 47-android.
+
+2. КАК РАБОТИ
+Връзката (Link):
+  - Link(name).start() пуска нишката tomo-phone, която чака телефон чрез
+    слушателя от bluetooth(name): WindowsListener в Windows, BluezListener в
+    Linux. Без Bluetooth — Unavailable и нов опит след RETRY_SECS = 60 s;
+    Tomo работи и без телефон.
+  - _attach(): нов телефон поема връзката от стария. Под заключването на
+    Link той получава hello, целия чат (transcript), черновата, thinking и
+    hidden — така нищо не се разминава с това, което идва след тях.
+  - За всеки телефон — две нишки: tomo-phone-in чете (Lines: по един JSON
+    обект на ред; ред над LINE_LIMIT = 24 MB се пропуска), tomo-phone-out
+    пише (първо опашката, после where, после look).
+  - Бавна връзка: нова чернова заменя чакащата (Phone.send) — телефонът
+    получава отговора докъдето е написан, а не всяка стъпка.
+
+Какво прави тялото с нея всеки кадър (body/app.py):
+  - observe(event) — всяко BrainToUi събитие: Link пази чата (до
+    KEPT_LINES = 200 реда), черновата, thinking и hidden и праща промяната
+    на телефона;
+  - commands() — каквото е поискал телефонът: say {text, images} →
+    UserMessage; walk {x} → WalkTo (ако тя е скрита, първо излиза); new_chat
+    → NewChat; hide {on} → SetHidden; connected / disconnected — в журнала;
+  - send_where(x, y, size, aspect, now) — къде е тя (средата ѝ като част от
+    екрана): до WHERE_HZ = 10 пъти в секунда и само при промяна;
+  - wants_look(now) / send_look(pixels, size, scale, now) — картинката ѝ:
+    тялото я рисува в отделен буфер 480×480 (renderer.Framed: ортографски
+    квадрат около средата ѝ, 1,3 пъти височината ѝ — PHONE_FRAME в app.py),
+    а encode_look() в нишката tomo-phone-out я обръща, смалява два пъти
+    (средно от 2×2 пиксела — гладки ръбове), връща цветовете от
+    „предварително умножени“ и я прави WebP с качество 75 (около 3 KB); до
+    LOOK_FPS = 10 пъти в секунда.
+
+Снимките:
+  - от телефона: save_pictures() записва до 4 снимки (до PICTURE_BYTES =
+    8 MB всяка) в папката на поставените снимки (attachments.pasted_dir()) —
+    мозъкът ги копира и трие, както поставените с Ctrl+V;
+  - към телефона: в чата всяка снимка има номер picture_id(path) (BLAKE2s на
+    пътя, 8 байта, hex). Телефонът ги иска една по една (picture {id}), а
+    thumbnail() праща JPEG до PICTURE_EDGE = 640 px, с качество 80 (null —
+    файлът го няма). Номер, който връзката не е давала, не се приема (пазят
+    се последните KNOWN_PICTURES = 2000).
+
+Bluetooth (Classic, RFCOMM, услуга с UUID-то на Tomo):
+  - Windows (WindowsListener): socket(AF_BLUETOOTH = 32, SOCK_STREAM,
+    BTPROTO_RFCOMM = 3) с SO_BTH_AUTHENTICATE и SO_BTH_ENCRYPT, на свободен
+    канал. Услугата се обявява на телефоните с WSASetServiceW (чрез ctypes;
+    windows_structs(): SOCKADDR_BTH — 30 байта, CSADDR_INFO — 40,
+    WSAQUERYSETW — 120 на x64) и се маха при затваряне (WindowsService).
+  - Linux (BluezListener): профил в BlueZ по D-Bus (jeepney):
+    ProfileManager1.RegisterProfile с UUID-то на Tomo, Role=server, канал
+    BLUEZ_CHANNEL = 22, RequireAuthentication; BlueZ вика
+    Profile1.NewConnection с готовата връзка (файлов дескриптор).
+  - TcpListener — същото по TCP, за тестовете.
+
+Затваряне: close() праща bye, чака до 0,5 s телефонът да го получи и
+затваря.
+
+Протоколът — по един JSON обект на ред (UTF-8, \n след всеки):
+  компютър → телефон: hello {app, version, name, computer}, transcript
+    {lines}, line {role, text, at, pictures}, draft {text}, thinking {on},
+    hidden {on}, where {x, y, size, aspect}, look {image}, picture {id,
+    image}, pong, bye
+  телефон → компютър: hello {device, version}, say {text, pictures}, walk
+    {x}, new_chat, hide {on}, picture {id}, ping
+Подробно — в началото на phone.py и в docs/archive.md (раздел 6.4).
+
+3. ОСНОВНИ ЕЛЕМЕНТИ
+  Link(name, listen=None) — start(), observe(event), commands(),
+      wants_look(now), send_look(...), send_where(...), close()
+  Phone — свързаният телефон: сокет, адрес, име, опашка за писане, where,
+      look
+  bluetooth(name) → слушател; WindowsListener, WindowsService,
+      windows_structs(), BluezListener, TcpListener; Unavailable
+  picture_id(path), encode(message), Lines, encode_look(pixels, size,
+  scale), thumbnail(path), save_pictures(pictures)
+  SERVICE_UUID = 5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93, VERSION = 1,
+  LOOK_PX = 240, LOOK_SCALE = 2, LOOK_FPS = 10, LOOK_QUALITY = 75,
+  WHERE_HZ = 10, KEPT_LINES = 200, TEXT_LIMIT = 8000, LINE_LIMIT = 24 MB,
+  PICTURE_BYTES = 8 MB, PICTURE_EDGE = 640, KNOWN_PICTURES = 2000,
+  RETRY_SECS = 60, BLUEZ_CHANNEL = 22
+
+4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
+Използва: events (BrainToUi събитията, които превежда в съобщения),
+attachments (pasted_dir, flatten, MAX_PER_MESSAGE), Pillow (WebP, JPEG),
+socket и ctypes (Windows), jeepney (само Linux).
+Използва се от: __main__ (създава Link, ако TOMO_PHONE е включено, и го
+затваря накрая), body/app.py (всеки кадър), body/renderer.py (Framed —
+изгледът за картинката ѝ).
+
+5. ТЕСТОВЕ
+tests/test_phone.py (13 теста; телефонът се свързва по TCP, със същия
+протокол): чатът при свързване и всичко след това; бавна връзка получава
+само последната чернова; телефонът може да поиска само позволеното;
+снимките от телефона стават поставени снимки; снимките от чата се пращат
+при поискване (640 px; непознат номер или изтрит файл — null); картинката
+и мястото ѝ (до 10 пъти в секунда, само при промяна); нов телефон поема
+връзката, bye при затваряне; без Bluetooth — без проблем; редовете и
+твърде дългите редове; разположението на структурите за WSASetService; в
+Windows — Bluetooth сокетите на Python и компютър без Bluetooth; тялото
+рисува малката Tomo на мястото ѝ (с истинския модел, OpenGL без прозорец —
+прескача се, ако няма EGL).
+
+6. ЗА ЕКИПА
+- Протоколът е на две места: тук и в android/…/Protocol.kt. Ново
+  съобщение → и на двете места, с тест в test_phone.py и в ProtocolTest.kt.
+- Нищо от телефона не е по-доверено от чата: написаното минава през модела
+  и защитите на командите.
+- Тялото не бива да чака връзката: писането е в собствена нишка и
+  картинката се кодира там, а не в кадъра.
+- С истински телефон през Bluetooth връзката още не е пробвана. Ако не
+  тръгне, първо вижте tomo.log (редовете „phone: …“).
+- Изключва се с TOMO_PHONE=false (виж 02-tomo.config).
