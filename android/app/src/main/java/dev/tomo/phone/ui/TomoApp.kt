@@ -79,12 +79,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -93,6 +98,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -252,11 +258,10 @@ private fun stageNote(model: TomoUi): String {
         is Status.Connecting ->
             if (status.failures == 0) "Connecting to ${model.name} on $computer…"
             else "$computer isn't answering. Is ${model.name} running there, with Bluetooth on? Trying again…"
-        Status.ChooseComputer -> "Which computer is ${model.name} on?"
-        Status.NeedsPermission -> "${model.name} needs Bluetooth permission."
-        Status.BluetoothOff -> "Turn Bluetooth on to reach ${model.name}."
-        Status.NoBluetooth -> "This phone has no Bluetooth."
-        Status.Connected -> ""
+        // What to do is asked below; up here, what this is for.
+        Status.ChooseComputer, Status.NeedsPermission, Status.BluetoothOff ->
+            "Once connected, ${model.name} walks about here as on your computer's screen. Tap to send her walking."
+        Status.NoBluetooth, Status.Connected -> ""
     }
 }
 
@@ -265,14 +270,17 @@ private fun Chat(model: TomoUi, modifier: Modifier, open: (String) -> Unit) {
     val lines = model.lines
     val writing = model.draft.isNotEmpty() || model.thinking
     if (lines.isEmpty() && !writing) {
+        // Before the first link the chat isn't known yet: nothing to say about it.
         Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("A new chat.", color = NoteGrey, fontSize = 15.sp)
-            Text("What ${model.name} knows about you carries over.", color = NoteGrey, fontSize = 13.sp)
+            if (model.connected) {
+                Text("A new chat.", color = NoteGrey, fontSize = 15.sp)
+                Text("What ${model.name} knows about you carries over.", color = NoteGrey, fontSize = 13.sp)
+            }
         }
     } else {
         // Upside down, so the newest stays in sight at the bottom as the chat grows.
         LazyColumn(
-            modifier, reverseLayout = true, contentPadding = PaddingValues(12.dp),
+            modifier.fadingTop(20.dp), reverseLayout = true, contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         ) {
             if (writing) {
@@ -285,6 +293,15 @@ private fun Chat(model: TomoUi, modifier: Modifier, open: (String) -> Unit) {
         }
     }
 }
+
+/** Lines going up under the stage fade out there, rather than being cut off. */
+private fun Modifier.fadingTop(edge: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val fade = (edge.toPx() / size.height).coerceIn(0f, 1f)
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, fade to Color.Black), blendMode = BlendMode.DstIn)
+        }
 
 @Composable
 private fun Bubble(
