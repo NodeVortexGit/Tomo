@@ -269,19 +269,20 @@ jobs:
         run: |
           python -m pip install --quiet "websockets>=15" "cryptography>=42" httpx
           python tests/echo_tomo.py 8765 --tunnel > "$RUNNER_TEMP/echo-tomo.log" 2>&1 &
+          # Tomo's code tries again while Cloudflare refuses (5 s, 15 s, 30 s, …)
           for i in $(seq 300); do
             address=$(grep -o -m 1 "wss://[a-z0-9-]*\.trycloudflare\.com/link" "$RUNNER_TEMP/echo-tomo.log" || true)
             if [ -n "$address" ]; then
               echo "address=$address" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            if grep -q "too many requests" "$RUNNER_TEMP/echo-tomo.log"; then
-              echo "::warning::Cloudflare gave out no quick tunnel to this runner (too many requests): the app's tests through it are skipped"
-              exit 0
-            fi
             sleep 1
           done
           cat "$RUNNER_TEMP/echo-tomo.log"
+          if grep -q "too many requests" "$RUNNER_TEMP/echo-tomo.log"; then
+            echo "::warning::Cloudflare gave out no quick tunnel to this runner in 5 minutes (too many requests): the app's tests through it didn't run"
+            exit 0
+          fi
           exit 1
 
       - name: The app's internet-link tests, through Cloudflare
