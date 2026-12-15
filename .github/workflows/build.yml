@@ -204,10 +204,30 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: A stand-in Tomo for the app's internet-link tests (tests/echo_tomo.py)
+        run: |
+          python -m pip install --quiet "websockets>=15" "cryptography>=42"
+          python tests/echo_tomo.py 8765 > "$RUNNER_TEMP/echo-tomo.log" 2>&1 &
+          for i in $(seq 30); do
+            grep -q "echo Tomo on" "$RUNNER_TEMP/echo-tomo.log" && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/echo-tomo.log"
+          exit 1
 
       - name: The app's tests, and the APK
         working-directory: android
+        env:
+          TOMO_ECHO: ws://127.0.0.1:8765/link
         run: ./gradlew --console=plain testDebugUnitTest assembleRelease
+
+      - name: What the stand-in Tomo was asked
+        if: always()
+        run: cat "$RUNNER_TEMP/echo-tomo.log" || true
 
       - name: Name the APK
         run: cp android/app/build/outputs/apk/release/app-release.apk Tomo-phone.apk

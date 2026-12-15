@@ -36,7 +36,10 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Base64
 
-/** Where the link to the computer is at. */
+/**
+ * Where the link to Tomo is at. The first four: there's no way to try yet —
+ * what's in the way over Bluetooth (the internet link would do instead).
+ */
 sealed interface Status {
     data object NeedsPermission : Status
     data object NoBluetooth : Status
@@ -44,6 +47,9 @@ sealed interface Status {
     data object ChooseComputer : Status
     data class Connecting(val failures: Int) : Status
     data object Connected : Status
+
+    /** Another phone or a browser took over: this one waits to be asked back ("Use here"). */
+    data object Elsewhere : Status
 }
 
 /** A device this phone is paired with, which Tomo may be on. */
@@ -57,7 +63,8 @@ sealed interface Picture {
 
 /**
  * The app's state: the link to Tomo on the computer (it connects while the
- * app is in use, and keeps trying), and what it shows — the chat, Tomo's
+ * app is in use, and keeps trying — over Bluetooth, or the internet link,
+ * the way that worked last first), and what it shows — the chat, Tomo's
  * reply as it's written, and her picture and where she is.
  */
 class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
@@ -68,6 +75,17 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     override var name by mutableStateOf("Tomo")
         private set
     override var computerName by mutableStateOf(prefs.getString(KEY_NAME, null).orEmpty())
+        private set
+    override var via by mutableStateOf<Via?>(null)
+        private set
+    override var trying by mutableStateOf<List<Via>>(emptyList())
+        private set
+    private var link: InternetLink? = InternetLink.parse(prefs.getString(KEY_LINK, null))
+    override var linkHost by mutableStateOf(link?.host)
+        private set
+    override var notice by mutableStateOf<String?>(null)
+        private set
+    override var problem by mutableStateOf<String?>(null) // the internet link's, while it isn't reached
         private set
     override val lines = mutableStateListOf<Line>()
     override var draft by mutableStateOf("")
@@ -90,6 +108,10 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     private var linking: Job? = null
     private var stopping: Job? = null
     private var wanted = false
+    private var choosing = false // a computer to choose, asked for: nothing is tried meanwhile
+    private var ending: Ending? = null // why the connection in use is ending, as Tomo said
+
+    private enum class Ending { LOST, ELSEWHERE, CLOSED, STALE, TOMO_CLOSING }
 
     /** The app is in sight: connect (or stay connected). */
     fun start() {
@@ -108,28 +130,34 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         }
     }
 
-    /** Check what's needed, and connect to the computer chosen. */
+    /** Check what's needed, and connect — over Bluetooth to the computer chosen, or the internet link. */
     override fun refresh() {
-        if (!wanted) return
-        if (!allowed()) {
-            status = Status.NeedsPermission
+        if (!wanted || status == Status.Elsewhere || linking?.isActive == true) return
+        if (ways().isEmpty()) {
+            status = bluetoothProblem() ?: Status.ChooseComputer
             return
         }
-        val adapter = adapter()
-        if (adapter == null) {
-            status = Status.NoBluetooth
-            return
-        }
-        if (!adapter.isEnabled) {
-            status = Status.BluetoothOff
-            return
-        }
+        linking = viewModelScope.launch { keepLinked() }
+    }
+
+    /** What's in the way of Bluetooth (null: nothing — the computer chosen is there to try). */
+    private fun bluetoothProblem(): Status? {
+        val adapter = adapter() ?: return Status.NoBluetooth
+        if (!allowed()) return Status.NeedsPermission
+        if (!adapter.isEnabled) return Status.BluetoothOff
         val address = prefs.getString(KEY_COMPUTER, null)
-        if (address == null || !BluetoothAdapter.checkBluetoothAddress(address)) {
-            status = Status.ChooseComputer
-            return
-        }
-        link(adapter, adapter.getRemoteDevice(address))
+        if (address == null || !BluetoothAdapter.checkBluetoothAddress(address)) return Status.ChooseComputer
+        return null
+    }
+
+    /** The ways to try now, the one that worked last first. */
+    private fun ways(): List<Via> {
+        if (choosing) return emptyList()
+        val ways = listOfNotNull(
+            Via.BLUETOOTH.takeIf { bluetoothProblem() == null },
+            Via.INTERNET.takeIf { link != null },
+        )
+        return if (prefs.getString(KEY_VIA, null) == Via.INTERNET.name) ways.sortedByDescending { it == Via.INTERNET } else ways
     }
 
     private fun allowed() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -155,9 +183,12 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     }
 
     override fun choose(computer: Computer) {
-        prefs.edit().putString(KEY_COMPUTER, computer.address).putString(KEY_NAME, computer.name).apply()
+        prefs.edit().putString(KEY_COMPUTER, computer.address).putString(KEY_NAME, computer.name)
+            .putString(KEY_VIA, Via.BLUETOOTH.name).apply()
         computerName = computer.name
+        choosing = false
         disconnect()
+        if (status == Status.Elsewhere) status = Status.Connecting(0)
         lines.clear()
         pictures.clear()
         shownPictures.clear()
@@ -168,48 +199,139 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
 
     override fun chooseAnother() {
         prefs.edit().remove(KEY_COMPUTER).apply()
+        choosing = true
         disconnect()
-        status = Status.ChooseComputer
+        status = bluetoothProblem() ?: Status.ChooseComputer
     }
 
-    @SuppressLint("MissingPermission")
-    private fun link(adapter: BluetoothAdapter, device: BluetoothDevice) {
-        if (linking?.isActive == true) return
-        linking = viewModelScope.launch {
-            var failures = 0
-            while (isActive && wanted) {
-                status = Status.Connecting(failures)
-                val socket = try {
-                    withContext(Dispatchers.IO) { open(adapter, device) }
+    /** Tomo's internet link, given (scanned, pasted, or opened in the app): false if it isn't one. */
+    override fun useLink(text: String): Boolean {
+        val given = InternetLink.parse(text) ?: return false
+        keepLink(given)
+        prefs.edit().putString(KEY_VIA, Via.INTERNET.name).apply() // tried first from now on
+        notice = null
+        choosing = false
+        if (connection == null) { // not in use yet: at once, rather than after a wait
+            disconnect()
+            if (status == Status.Elsewhere) status = Status.Connecting(0)
+            refresh()
+        }
+        return true
+    }
+
+    override fun forgetLink() {
+        keepLink(null)
+        if (connection?.via == Via.INTERNET) disconnect()
+        refresh()
+    }
+
+    /** Another device took over: take Tomo back here. */
+    override fun useHere() {
+        if (status != Status.Elsewhere) return
+        status = Status.Connecting(0)
+        refresh()
+    }
+
+    private fun keepLink(given: InternetLink?) {
+        link = given
+        linkHost = given?.host
+        problem = null
+        prefs.edit().apply { if (given == null) remove(KEY_LINK) else putString(KEY_LINK, given.text) }.apply()
+    }
+
+    /** Connects, and again whenever the link goes — until Tomo is in use elsewhere, or there's no way to try. */
+    private suspend fun keepLinked() {
+        var failures = 0
+        while (wanted) {
+            val ways = ways()
+            trying = ways
+            if (ways.isEmpty()) {
+                via = null
+                status = bluetoothProblem() ?: Status.ChooseComputer
+                return
+            }
+            status = Status.Connecting(failures)
+            var reached = false
+            for (way in ways) {
+                if (!wanted) return
+                via = way
+                val c = try {
+                    connect(way)
+                } catch (e: NoTunnel) {
+                    problem = "the address answers ${e.code}: Tomo isn't there now"
+                    null
                 } catch (e: IOException) {
+                    if (way == Via.INTERNET) problem = e.message
                     null
                 } catch (e: SecurityException) {
-                    status = Status.NeedsPermission
-                    return@launch
+                    null // Bluetooth's permission, taken back: the next round sees it
+                } ?: continue
+                reached = true
+                when (session(c)) {
+                    Ending.ELSEWHERE -> {
+                        status = Status.Elsewhere
+                        via = null
+                        return
+                    }
+                    Ending.CLOSED -> if (c.via == Via.INTERNET) {
+                        keepLink(null)
+                        notice = "Tomo's internet link was closed or made anew on the computer. Connect over " +
+                            "Bluetooth once to get the new one, or scan it again (/link in Tomo's chat)."
+                    }
+                    Ending.STALE -> {
+                        keepLink(null)
+                        notice = "That link is an old one: Tomo has a new link. Connect over Bluetooth once to " +
+                            "get it, or scan it again (/link in Tomo's chat)."
+                    }
+                    Ending.TOMO_CLOSING, Ending.LOST -> Unit
                 }
-                if (socket == null) {
-                    failures++
-                    delay(minOf(MAX_WAIT_MS, 1_000L shl minOf(failures, 5)))
-                    continue
-                }
+                break
+            }
+            if (reached) {
                 failures = 0
-                val c = Connection(socket)
-                connection = c
-                // Pictures asked for on an earlier link: ask again.
-                pictures.filterValues { it == Picture.Loading }.keys.toList().forEach { pictures.remove(it) }
-                c.send(Protocol.hello(Build.MODEL ?: "phone"))
-                status = Status.Connected
-                try {
-                    c.run { handle(it) }
-                } catch (e: IOException) {
-                    // the link went
-                }
-                connection = null
-                look = null
-                thinking = false
                 delay(1_000)
+            } else {
+                failures++
+                status = Status.Connecting(failures)
+                delay(minOf(MAX_WAIT_MS, 1_000L shl minOf(failures, 5)))
             }
         }
+    }
+
+    /** A connection the way asked for (null: not there to try now). */
+    @SuppressLint("MissingPermission")
+    private suspend fun connect(way: Via): Connection? = when (way) {
+        Via.BLUETOOTH -> {
+            val adapter = adapter()
+            val address = prefs.getString(KEY_COMPUTER, null)
+            if (adapter == null || address == null || bluetoothProblem() != null) {
+                null
+            } else {
+                BluetoothConnection(withContext(Dispatchers.IO) { open(adapter, adapter.getRemoteDevice(address)) })
+            }
+        }
+        Via.INTERNET -> link?.let { InternetConnection.open(it.socket, it.key) }
+    }
+
+    /** One connection, while it lasts: how it ended. */
+    private suspend fun session(c: Connection): Ending {
+        connection = c
+        ending = null
+        // Pictures asked for on an earlier link: ask again.
+        pictures.filterValues { it == Picture.Loading }.keys.toList().forEach { pictures.remove(it) }
+        c.send(Protocol.hello(Build.MODEL ?: "phone"))
+        try {
+            c.run { handle(c, it) }
+        } catch (e: StaleLink) {
+            ending = ending ?: Ending.STALE
+        } catch (e: IOException) {
+            // the link went
+        }
+        connection = null
+        look = null
+        thinking = false
+        if (status == Status.Connected) status = Status.Connecting(0)
+        return ending ?: Ending.LOST
     }
 
     @SuppressLint("MissingPermission")
@@ -238,9 +360,17 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         if (status == Status.Connected) status = Status.Connecting(0)
     }
 
-    private suspend fun handle(message: Incoming) {
+    private suspend fun handle(c: Connection, message: Incoming) {
         when (message) {
-            is Incoming.Hello -> name = message.name
+            is Incoming.Hello -> {
+                name = message.name
+                if (message.computer.isNotBlank()) computerName = message.computer
+                status = Status.Connected
+                via = c.via
+                notice = null
+                if (c.via == Via.INTERNET) problem = null
+                prefs.edit().putString(KEY_VIA, c.via.name).apply()
+            }
             is Incoming.Transcript -> {
                 lines.clear()
                 lines.addAll(message.lines.takeLast(MAX_LINES))
@@ -260,8 +390,19 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
                 val bitmap = message.image?.let { decode(it) }
                 if (bitmap == null) pictures[message.id] = Picture.Gone else ready(message.id, bitmap)
             }
+            is Incoming.Remote -> {
+                val given = InternetLink.parse(message.link)
+                if (given != link) keepLink(given) // the internet link as it is now (or closed)
+            }
             Incoming.Pong -> Unit
-            Incoming.Bye -> connection?.close() // Tomo closed on the computer: look for it again later
+            is Incoming.Bye -> {
+                ending = when (message.reason) {
+                    Incoming.Bye.ELSEWHERE -> Ending.ELSEWHERE
+                    Incoming.Bye.CLOSED -> Ending.CLOSED
+                    else -> Ending.TOMO_CLOSING // look for it again later
+                }
+                c.close()
+            }
         }
     }
 
@@ -342,6 +483,8 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     private companion object {
         const val KEY_COMPUTER = "computer"
         const val KEY_NAME = "computer_name"
+        const val KEY_LINK = "internet_link" // the whole link, with its key: this app's own settings only
+        const val KEY_VIA = "via" // the way that worked last
         const val KEEP_MS = 60_000L // out of sight this long, the link is let go
         const val MAX_WAIT_MS = 30_000L // between tries to connect, at most
         const val MAX_LINES = 400

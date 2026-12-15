@@ -63,7 +63,20 @@ class ProtocolTest {
         assertNull(Protocol.parse("[1, 2]"))
         assertNull(Protocol.parse("""{"type":"something new"}"""))
         assertNull(Protocol.parse("""{"type":"look","image":"not base64!"}"""))
-        assertEquals(Incoming.Bye, Protocol.parse("""{"type":"bye"}"""))
+    }
+
+    @Test
+    fun theLinkEndsAndWhy() {
+        assertEquals(Incoming.Bye(null), Protocol.parse("""{"type":"bye"}"""))
+        assertEquals(Incoming.Bye(Incoming.Bye.ELSEWHERE), Protocol.parse("""{"type":"bye","reason":"elsewhere"}"""))
+        assertEquals(Incoming.Bye(Incoming.Bye.CLOSED), Protocol.parse("""{"type":"bye","reason":"closed"}"""))
+    }
+
+    @Test
+    fun theInternetLinkComesOverBluetooth() {
+        val link = "https://tube-brave-first-mai.trycloudflare.com/#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        assertEquals(Incoming.Remote(link), Protocol.parse("""{"type":"remote","link":"$link"}"""))
+        assertEquals(Incoming.Remote(null), Protocol.parse("""{"type":"remote","link":null}"""))
     }
 
     @Test

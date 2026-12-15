@@ -2,6 +2,7 @@ package dev.tomo.phone.ui
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +93,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -109,6 +111,10 @@ import dev.tomo.phone.Picture
 import dev.tomo.phone.Role
 import dev.tomo.phone.Status
 import dev.tomo.phone.TomoUi
+import dev.tomo.phone.Via
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -139,6 +145,10 @@ fun TomoApp(model: TomoUi) {
                         Chat(model, Modifier.weight(1f).fillMaxWidth()) { opened = it }
                         Input(model)
                     }
+                    Status.Elsewhere -> {
+                        Chat(model, Modifier.weight(1f).fillMaxWidth()) { opened = it }
+                        Elsewhere(model)
+                    }
                     else -> Setup(model, Modifier.weight(1f).fillMaxWidth())
                 }
             }
@@ -150,15 +160,18 @@ fun TomoApp(model: TomoUi) {
 @Composable
 private fun TopBar(model: TomoUi) {
     var menu by remember { mutableStateOf(false) }
+    var linkCard by remember { mutableStateOf(false) }
     val computer = model.computerName.ifBlank { "the computer" }
+    val way = if (model.via == Via.INTERNET) "over the internet" else "over Bluetooth"
     val (dot, words) = when (val status = model.status) {
-        Status.Connected -> Accent to "On $computer"
+        Status.Connected -> Accent to "On $computer, $way"
         is Status.Connecting ->
-            Amber to if (status.failures == 0) "Connecting to $computer…" else "Can't reach $computer — trying again"
+            Amber to if (status.failures == 0) "Connecting to $computer $way…" else "Can't reach $computer — trying again"
+        Status.Elsewhere -> NameGrey to "In use on another device"
         Status.ChooseComputer -> NameGrey to "Not connected"
         Status.NeedsPermission -> Danger to "Needs Bluetooth permission"
         Status.BluetoothOff -> Danger to "Bluetooth is off"
-        Status.NoBluetooth -> Danger to "No Bluetooth on this phone"
+        Status.NoBluetooth -> NameGrey to "Not connected"
     }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
@@ -185,9 +198,15 @@ private fun TopBar(model: TomoUi) {
                     text = { Text(if (model.hidden) "Come out" else "Hide at the side") }, enabled = model.connected,
                     onClick = { menu = false; model.hide(!model.hidden) },
                 )
-                DropdownMenuItem(text = { Text("Choose another computer") }, onClick = { menu = false; model.chooseAnother() })
+                DropdownMenuItem(text = { Text("Internet link…") }, onClick = { menu = false; linkCard = true })
+                DropdownMenuItem(
+                    text = { Text("Choose the computer (Bluetooth)") }, onClick = { menu = false; model.chooseAnother() },
+                )
             }
         }
+    }
+    if (linkCard) {
+        Dialog(onDismissRequest = { linkCard = false }) { LinkCard(model) { linkCard = false } }
     }
 }
 
@@ -255,13 +274,21 @@ private fun Stage(model: TomoUi, modifier: Modifier) {
 private fun stageNote(model: TomoUi): String {
     val computer = model.computerName.ifBlank { "the computer" }
     return when (val status = model.status) {
-        is Status.Connecting ->
-            if (status.failures == 0) "Connecting to ${model.name} on $computer…"
-            else "$computer isn't answering. Is ${model.name} running there, with Bluetooth on? Trying again…"
+        is Status.Connecting -> when {
+            status.failures == 0 -> "Connecting to ${model.name} on $computer…"
+            model.trying == listOf(Via.BLUETOOTH) ->
+                "$computer isn't answering. Is ${model.name} running there, with Bluetooth on? Trying again…"
+            Via.BLUETOOTH !in model.trying ->
+                "${model.name} isn't answering at its internet link" + (model.problem?.let { " ($it)" } ?: "") +
+                    ". Is it running, with the link open? When ${model.name} starts again, its link is new: " +
+                    "scan it again (⋮ › Internet link). Trying again…"
+            else -> "${model.name} isn't answering, over Bluetooth or the internet. Trying again…"
+        }
+        Status.Elsewhere -> "${model.name} is open on another device now."
         // What to do is asked below; up here, what this is for.
-        Status.ChooseComputer, Status.NeedsPermission, Status.BluetoothOff ->
+        Status.ChooseComputer, Status.NeedsPermission, Status.BluetoothOff, Status.NoBluetooth ->
             "Once connected, ${model.name} walks about here as on your computer's screen. Tap to send her walking."
-        Status.NoBluetooth, Status.Connected -> ""
+        Status.Connected -> ""
     }
 }
 
@@ -475,50 +502,143 @@ private fun Thumbnail(uri: Uri, remove: () -> Unit) {
     }
 }
 
-/** Before there's a link: permission, Bluetooth on, and which computer. */
+/**
+ * Before there's a way to Tomo: over Bluetooth — permission, Bluetooth on,
+ * and which computer — or, from anywhere, the internet link.
+ */
 @Composable
 private fun Setup(model: TomoUi, modifier: Modifier) {
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.refresh() }
     val enable = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.refresh() }
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var computers by remember(model.status) { mutableStateOf(model.computers()) }
+    LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        model.notice?.let { notice -> item { Notice(notice) } }
         when (model.status) {
-            Status.NeedsPermission -> {
-                Note("To reach ${model.name} on your computer, this app uses Bluetooth — with the devices this phone is paired with only.")
-                Button(onClick = { permission.launch(Manifest.permission.BLUETOOTH_CONNECT) }, colors = accented()) {
-                    Text("Allow")
-                }
-                TextButton(onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                    )
-                }) { Text("Open the app's settings", color = Accent) }
-            }
-            Status.BluetoothOff -> {
-                Note("Bluetooth is off.")
-                Button(onClick = { enable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }, colors = accented()) {
-                    Text("Turn Bluetooth on")
+            Status.NeedsPermission -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Note("Near the computer, this app reaches ${model.name} over Bluetooth — with the devices this phone is paired with only.")
+                    Button(onClick = { permission.launch(Manifest.permission.BLUETOOTH_CONNECT) }, colors = accented()) {
+                        Text("Allow")
+                    }
+                    TextButton(onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                        )
+                    }) { Text("Open the app's settings", color = Accent) }
                 }
             }
-            Status.NoBluetooth -> Note("This phone has no Bluetooth, which the app needs to reach ${model.name}.")
-            else -> Computers(model)
+            Status.BluetoothOff -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Note("Bluetooth is off.")
+                    Button(onClick = { enable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }, colors = accented()) {
+                        Text("Turn Bluetooth on")
+                    }
+                }
+            }
+            Status.NoBluetooth -> item { Note("This phone has no Bluetooth: ${model.name} is reached through its internet link.") }
+            else -> computers(model, computers) { computers = model.computers() }
+        }
+        item { LinkCard(model) }
+    }
+}
+
+private fun LazyListScope.computers(model: TomoUi, computers: List<Computer>, lookAgain: () -> Unit) {
+    item {
+        Text("Which computer is ${model.name} on?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    }
+    items(computers) { computer -> ComputerRow(computer) { model.choose(computer) } }
+    item {
+        Column {
+            Note(
+                (if (computers.isEmpty()) "This phone isn't paired with anything yet. " else "Not in the list? ") +
+                    "Pair the phone with the computer first — on Windows: Settings › Bluetooth & devices › Add device › " +
+                    "Bluetooth, with this phone's Bluetooth settings open — then come back here.",
+            )
+            TextButton(onClick = lookAgain) { Text("Look again", color = Accent) }
         }
     }
 }
 
+/** Tomo's internet link: its QR code, scanned — or the link, pasted. */
 @Composable
-private fun ColumnScope.Computers(model: TomoUi) {
-    var computers by remember { mutableStateOf(model.computers()) }
-    Text("Which computer is ${model.name} on?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(computers) { computer -> ComputerRow(computer) { model.choose(computer) } }
+private fun LinkCard(model: TomoUi, done: () -> Unit = {}) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var trouble by remember { mutableStateOf<String?>(null) }
+    fun use(text: String) {
+        if (model.useLink(text)) {
+            trouble = null
+            done()
+        } else {
+            trouble = "That isn't ${model.name}'s link: it starts with https:// and has #k= in it."
+        }
     }
-    Note(
-        (if (computers.isEmpty()) "This phone isn't paired with anything yet. " else "Not in the list? ") +
-            "Pair the phone with the computer first — on Windows: Settings › Bluetooth & devices › Add device › " +
-            "Bluetooth, with this phone's Bluetooth settings open — then come back here.",
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("From anywhere: the internet link", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        val host = model.linkHost
+        Note(
+            if (host != null) {
+                "${model.name}'s link: $host. A new one — after /link new, or when ${model.name} starts again — " +
+                    "comes over Bluetooth by itself, or is scanned here the same way."
+            } else {
+                "Away from the computer, ${model.name} is reached through Cloudflare: type /link on in ${model.name}'s " +
+                    "chat on the computer, then scan the QR code it shows — or paste the link."
+            },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    scan(context, ::use) {
+                        trouble = "This phone can't scan here (that needs Google Play services). Scan the code with " +
+                            "the camera and, on the page, choose ⋮ › Open in Tomo's app — or paste the link."
+                    }
+                },
+                colors = accented(),
+            ) { Text("Scan the code") }
+            TextButton(onClick = { use(clipboard.getText()?.text.orEmpty()) }) { Text("Paste the link", color = Accent) }
+        }
+        if (host != null) {
+            TextButton(onClick = { model.forgetLink(); done() }) { Text("Forget this link", color = Danger) }
+        }
+        trouble?.let { Text(it, color = Danger, fontSize = 13.sp) }
+    }
+}
+
+/** The link's QR code, read with Google's code scanner (it asks for no camera permission: it's Google Play's own). */
+private fun scan(context: Context, found: (String) -> Unit, failed: () -> Unit) {
+    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
+    try {
+        GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode -> barcode.rawValue?.let(found) }
+            .addOnFailureListener { failed() }
+    } catch (e: RuntimeException) { // no Google Play services at all
+        failed()
+    }
+}
+
+/** Another phone or a browser took Tomo over: back here with a tap. */
+@Composable
+private fun Elsewhere(model: TomoUi) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("${model.name} is open on another device now.", color = NoteGrey, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Button(onClick = model::useHere, colors = accented()) { Text("Use here") }
+    }
+}
+
+@Composable
+private fun Notice(text: String) {
+    Text(
+        text, color = SystemText, fontSize = 14.sp,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SystemBubble).padding(12.dp),
     )
-    TextButton(onClick = { computers = model.computers() }) { Text("Look again", color = Accent) }
 }
 
 @Composable
