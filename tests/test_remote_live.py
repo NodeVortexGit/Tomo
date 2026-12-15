@@ -46,6 +46,7 @@ def tunnel(tmp_path_factory):
                     print("::warning::Cloudflare gave no quick tunnel (429): the live tests didn't run")
                     pytest.skip(f"Cloudflare gives out no quick tunnels here now: {state.problem}")
                 pytest.fail(f"no tunnel in {OPEN_SECS:.0f} s: {state.problem}")
+            assert state.problem == "", state.problem  # its address answered here before it was handed out
             program = folder / "bin" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
             assert program.is_file(), "cloudflared wasn't downloaded to Tomo's tools"
             print("the tunnel is open:", remote.parse_link(state.link)[0])
@@ -96,7 +97,7 @@ def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
     address, _ = remote.parse_link(r.state().link)
     asked = urllib.request.Request(address + "/", headers={"User-Agent": "Mozilla/5.0 (Tomo's tests)"})
     with urllib.request.urlopen(asked, timeout=WAIT) as page:  # the page, as Cloudflare passes it on
-        assert page.status == 200 and page.read() == remote.PAGE.read_bytes()
+        assert page.status == 200 and page.read() == remote.page()
         assert "script-src 'sha256-" in page.headers["Content-Security-Policy"]
 
 

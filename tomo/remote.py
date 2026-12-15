@@ -86,6 +86,8 @@ ADDRESS = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 UP = "Registered tunnel connection"  # cloudflared, once the address leads here
 STAMPED = re.compile(r"^\d{4}-\d\d-\d\dT\S+ (?P<level>[A-Z]{3}) (?P<text>.*)$")
 RETRY_SECS = (5, 15, 30, 60, 120, 300)  # waits after one failure in a row, two, …
+REACH_SECS = 90.0  # for a new address to answer from here (before it's handed out anyway)
+REACH_EVERY = 2.0  # seconds between tries
 
 
 # ---- the link and its key ----------------------------------------------------------------------
@@ -251,6 +253,13 @@ class Channel:
             pass
 
 
+def page() -> bytes:
+    """The page, its lines ending as a browser reads them: "\\n" only (a
+    checkout on Windows may have "\\r\\n", and the policy's hashes are of
+    what the browser reads)."""
+    return PAGE.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def page_policy(page: bytes) -> str:
     """The page's Content-Security-Policy: its own script and style (by
     their hashes) and nothing else — no other scripts, nothing from
@@ -292,7 +301,7 @@ class Server:
         self.link, self.key = link, key
         self.lock = threading.Lock()  # the key, and handing a connection over
         self.handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
-        self.page = PAGE.read_bytes()
+        self.page = page()
         self.policy = page_policy(self.page)
         self.server = serve(self.handle, "127.0.0.1", port, process_request=self.request, compression=None,
                             max_size=CHUNK + 64, ping_interval=20, ping_timeout=20, close_timeout=2,
@@ -512,6 +521,18 @@ def untie(process: subprocess.Popen) -> None:
         kernel32.CloseHandle(job)
 
 
+def answers(address: str) -> str | None:
+    """Whether Tomo's page answers at the tunnel's address from this
+    computer, as it will for a phone (None), or what's in the way."""
+    import httpx
+
+    try:
+        response = httpx.get(address + "/", timeout=10.0, follow_redirects=False)
+    except httpx.HTTPError as e:
+        return str(e) or type(e).__name__
+    return None if response.status_code == 200 else f"Cloudflare answers {response.status_code}"
+
+
 def end(process: subprocess.Popen) -> None:
     if process.poll() is None:
         process.terminate()
@@ -528,13 +549,19 @@ class Tunnel:
     each failure in a row. ``program()`` is the command that starts
     cloudflared (without its arguments); ``tell(address, problem, wait)``
     hears how it goes: up at ``address``; or not (yet), and why — and, once
-    it has stopped, in how many seconds it tries again."""
+    it has stopped, in how many seconds it tries again.
+
+    The address is told once it answers from here: Cloudflare has it a few
+    seconds before the rest of the internet knows the name (a phone given it
+    at once would find nothing there)."""
 
     def __init__(self, port: int, program: Callable[[], list[str]], config: Path,
                  tell: Callable[[str | None, str, float], None]) -> None:
         self.port, self.program, self.config, self.tell = port, program, config, tell
         self.stopping = threading.Event()
         self.process: subprocess.Popen | None = None
+        self.telling = threading.Lock()  # an address told only while its cloudflared runs
+        self.running: object | None = None  # that run of cloudflared
         self.thread = threading.Thread(target=self._run, name="tomo-tunnel", daemon=True)
 
     def start(self) -> Tunnel:
@@ -561,7 +588,8 @@ class Tunnel:
             failures = 1 if up else failures + 1
             wait = RETRY_SECS[min(failures, len(RETRY_SECS)) - 1]
             log.info("the tunnel is down (%s); trying again in %d s", problem, wait)
-            self.tell(None, problem, wait)
+            with self.telling:
+                self.tell(None, problem, wait)
             self.stopping.wait(wait)
 
     def _once(self, program: list[str]) -> tuple[bool, str]:
@@ -574,6 +602,7 @@ class Tunnel:
         except OSError as e:
             return False, f"cloudflared wouldn't start: {e}"
         self.process = process
+        running = self.running = object()
         if self.stopping.is_set():
             end(process)
         address, up, problem = None, False, ""
@@ -585,15 +614,35 @@ class Tunnel:
             elif address is not None and not up and UP in line:
                 up = True
                 log.info("the tunnel is up: %s", address)
-                self.tell(address, "", 0)
+                threading.Thread(target=self._reached, args=(address, running), name="tomo-tunnel-reach",
+                                 daemon=True).start()
             elif (said := trouble(line)) is not None:
                 problem = plainly(said)
                 if not up:
-                    self.tell(None, problem, 0)
+                    with self.telling:
+                        self.tell(None, problem, 0)
         process.wait()
+        with self.telling:
+            self.running = None
         untie(process)
         self.process = None
         return up, problem or f"cloudflared stopped (exit code {process.returncode})"
+
+    def _reached(self, address: str, running: object) -> None:
+        """Tells the address once it answers from here — or after REACH_SECS
+        anyway, saying what's in the way (this network may not reach it, while
+        a phone on another one does)."""
+        deadline = time.monotonic() + REACH_SECS
+        while (problem := answers(address)) is not None and time.monotonic() < deadline:
+            log.debug("the tunnel's address doesn't answer yet: %s", problem)
+            if self.stopping.wait(REACH_EVERY) or self.running is not running:
+                return
+        with self.telling:
+            if self.running is running and not self.stopping.is_set():
+                if problem is not None:
+                    log.info("the tunnel's address doesn't answer from here: %s", problem)
+                self.tell(address, "" if problem is None else
+                          f"from this computer the address doesn't answer yet ({problem}) — it may take a minute", 0)
 
 
 # ---- all together --------------------------------------------------------------------------------

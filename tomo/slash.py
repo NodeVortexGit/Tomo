@@ -289,7 +289,8 @@ class Slash:
         words = (f"Tomo from anywhere: {state.link}\n"
                  "Scan the code with your phone, or open the link in a browser: whoever has it can talk to Tomo. "
                  "/link new makes a new one (this one stops working), /link off closes it. "
-                 "The address changes when Tomo starts again.")
+                 "The address changes when Tomo starts again."
+                 + (f"\n(Note: {state.problem}.)" if state.problem else ""))
         if self.pictures is None:
             return words
         from .remote import qr_picture

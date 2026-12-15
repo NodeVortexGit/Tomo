@@ -168,7 +168,7 @@ def test_the_page_is_served_with_a_policy_that_lets_only_its_own_script_run(serv
     _, server = served
     status, headers, body = fetch(server.port, "/")
     assert status == 200 and headers["Content-Type"].startswith("text/html")
-    assert body == remote.PAGE.read_bytes()
+    assert body == remote.page() and b"\r" not in body
     script = re.search(rb"<script>(.*?)</script>", body, re.S).group(1)
     digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
     policy = headers["Content-Security-Policy"]
@@ -176,6 +176,14 @@ def test_the_page_is_served_with_a_policy_that_lets_only_its_own_script_run(serv
     assert headers["Referrer-Policy"] == "no-referrer" and headers["Cache-Control"] == "no-store"
     assert fetch(server.port, "/elsewhere")[0] == 404
     assert fetch(server.port, "/link")[0] in (400, 426)  # a WebSocket only
+
+
+def test_the_page_from_a_windows_checkout_is_read_as_a_browser_reads_it(tmp_path, monkeypatch):
+    windows = tmp_path / "remote.html"  # git on Windows may check it out with "\r\n"
+    windows.write_bytes(remote.PAGE.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    lf = remote.page()
+    monkeypatch.setattr(remote, "PAGE", windows)
+    assert remote.page() == lf and remote.page_policy(remote.page()) == remote.page_policy(lf)
 
 
 def test_with_the_key_a_phone_gets_in_and_talks_as_over_bluetooth(served):
@@ -307,6 +315,7 @@ def fake(tmp_path, monkeypatch):
     script.write_text(FAKE, encoding="utf-8")
     args = tmp_path / "args.txt"
     monkeypatch.setenv("FAKE_ARGS", str(args))
+    monkeypatch.setattr(remote, "answers", lambda address: None)  # its address isn't a real one
     return [sys.executable, str(script)], args
 
 
@@ -372,6 +381,48 @@ def test_a_tunnel_that_cloudflare_refuses_is_tried_again_and_says_why(tmp_path, 
         state = wait_for(lambda: (s := r.state()).retry_in and s)
         assert state.on and state.link is None and "too many requests" in state.problem
         wait_for(lambda: len(args.read_text(encoding="utf-8").splitlines()) >= 2)  # tried again
+    finally:
+        r.stop()
+        link.close()
+
+
+def test_the_link_is_handed_out_once_its_address_answers(tmp_path, fake, monkeypatch):
+    command, _ = fake
+    asked = []
+
+    def answers(address):  # as a new name, not yet known everywhere
+        asked.append(address)
+        return None if len(asked) >= 3 else "[Errno -2] Name or service not known"
+
+    monkeypatch.setattr(remote, "answers", answers)
+    monkeypatch.setattr(remote, "REACH_EVERY", 0.05)
+    link = phone.Link("Tomo", listen=None).start()
+    told = []
+    r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
+    r.watch(told.append)
+    try:
+        r.start()
+        state = wait_for(lambda: (s := r.state()).link and s)
+        assert asked == [ADDRESS] * 3 and state.problem == ""
+        assert not any(s.link for s in told[:-1])  # not before it answered
+    finally:
+        r.stop()
+        link.close()
+
+
+def test_a_link_that_doesnt_answer_from_here_is_handed_out_anyway_saying_so(tmp_path, fake, monkeypatch):
+    command, _ = fake
+    monkeypatch.setattr(remote, "answers", lambda address: "[Errno 11001] getaddrinfo failed")
+    monkeypatch.setattr(remote, "REACH_SECS", 0.3)
+    monkeypatch.setattr(remote, "REACH_EVERY", 0.05)
+    link = phone.Link("Tomo", listen=None).start()
+    r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
+    s = Slash(None, lambda e: None, lambda w: None, remote=r)
+    try:
+        r.start()
+        state = wait_for(lambda: (s := r.state()).link and s)
+        assert "doesn't answer yet (" in state.problem and "getaddrinfo failed" in state.problem
+        assert "(Note: from this computer the address doesn't answer yet" in s.run("/link")
     finally:
         r.stop()
         link.close()
