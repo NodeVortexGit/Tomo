@@ -9,6 +9,7 @@ Run only where trycloudflare.com can be reached, with TOMO_LIVE_TUNNEL=1 (CI's
 gives out: if it keeps refusing (429) for OPEN_SECS, the tests skip, saying so."""
 
 import os
+import re
 import time
 import urllib.request
 
@@ -77,6 +78,38 @@ def reached(link: str, key: bytes | None = None, hello: bool = True) -> WebClien
             time.sleep(3)
 
 
+def watched(page) -> list[str]:
+    """The page's errors, and its console's, as they come."""
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    return errors
+
+
+def opened(playwright, link: str):
+    """A browser with Tomo's page open at the link through Cloudflare, and
+    the page's errors — launched afresh while the new address isn't known to
+    it yet: Chromium asks DNS its own way, which can lag behind the system's
+    that Tomo checked the address with, and it remembers a failed lookup."""
+    from playwright.sync_api import Error
+
+    deadline = time.monotonic() + REACH_SECS
+    while True:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        errors = watched(page)
+        try:
+            page.goto(link, timeout=REACH_SECS * 1000)
+            return browser, page, errors
+        except Error as e:
+            browser.close()
+            failure = re.search(r"net::ERR_\w+", str(e))
+            if failure is None or time.monotonic() > deadline:
+                raise
+            print("not reached yet:", failure.group(0))  # not the link: it holds the key
+            time.sleep(3)
+
+
 def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
     link, r = tunnel
     client = reached(r.state().link)
@@ -104,14 +137,9 @@ def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
 def test_a_browser_reaches_tomo_through_cloudflare(tunnel):
     sync_api = pytest.importorskip("playwright.sync_api")
     link, r = tunnel
-    errors: list[str] = []
     with sync_api.sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser, page, errors = opened(p, r.state().link)
         try:
-            page = browser.new_page()
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.on("console", lambda m: m.type == "error" and errors.append(m.text))
-            page.goto(r.state().link, timeout=REACH_SECS * 1000)
             sync_api.expect(page.locator("#status")).to_contain_text("over the internet", timeout=WAIT * 1000)
             requests(link, "connected", timeout=WAIT)
             page.locator("#text").fill("Hello from a browser")
