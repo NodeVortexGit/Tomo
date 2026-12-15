@@ -45,7 +45,7 @@ jobs:
       - name: The installer's scripts parse in Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($script in Get-ChildItem packaging/windows/*.ps1) {
+          foreach ($script in @(Get-ChildItem packaging/windows/*.ps1) + @(Get-Item install.ps1)) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $errors | ForEach-Object { Write-Host "$($script.Name): $_" }; throw "$($script.Name) doesn't parse" }
@@ -90,24 +90,39 @@ jobs:
           $a = $said.embeddings[0]; $b = $seen.embeddings[0]
           if ($a.Count -lt 128 -or $a.Count -ne $b.Count) { throw "unexpected vectors: $($a.Count) and $($b.Count) numbers" }
           Write-Host "$(& $ollama --version) embeds a line and a picture: $($a.Count) numbers each"
-      - name: setup.ps1 sets up Tomo's Python as the installer lays Tomo out, and every package imports
+      - name: The one-line install (install.ps1, as the README has it) lays Tomo out as the installer does, every package imports, and the uninstaller takes it away
         shell: powershell
-        timeout-minutes: 30
+        timeout-minutes: 40
+        env:
+          TOMO_REF: ${{ github.sha }}
+          TOMO_SKIP_MODELS: "1"
+          TOMO_SKIP_OLLAMA: "1" # both tested above
         run: |
-          $app = Join-Path $env:RUNNER_TEMP "Tomo"
-          New-Item -ItemType Directory -Force -Path "$app\tools" | Out-Null
-          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip -UseBasicParsing
-          Expand-Archive uv.zip -DestinationPath "$app\tools" -Force
-          Copy-Item -Recurse tomo, scripts, assets -Destination $app
-          Copy-Item pyproject.toml, packaging/windows/setup.ps1 -Destination $app
-          Move-Item "$app\setup.ps1" "$app\tools\setup.ps1"
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$app\tools\setup.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed" }
+          # The script from GitHub and Tomo's code with it, both from this commit.
+          irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Tomo"
+          $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Tomo"
+          $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomo"
           Push-Location $app
-          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech; print('All of Tomo imports; torch', torch.__version__)"
+          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone; print('All of Tomo imports; torch', torch.__version__)"
           $imported = $LASTEXITCODE
           Pop-Location
           if ($imported -ne 0) { throw "Tomo's packages don't all import" }
+          foreach ($name in "Tomo", "Set up Tomo's voice and camera", "Download Tomo's models", "Tomo settings", "Uninstall Tomo") {
+            if (-not (Test-Path -LiteralPath (Join-Path $menu "$name.lnk"))) { throw "no Start menu shortcut: $name" }
+          }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "Tomo.lnk")).TargetPath
+          if ($target -ne "$app\.venv\Scripts\pythonw.exe") { throw "the Tomo shortcut starts $target" }
+          $listed = Get-ItemProperty $entry
+          if ($listed.DisplayName -ne "Tomo" -or -not $listed.DisplayVersion) { throw "Tomo isn't in Settings -> Apps" }
+          Write-Host "Settings -> Apps: $($listed.DisplayName) $($listed.DisplayVersion)"
+          # Uninstalled as Settings -> Apps does it: everything goes but the settings.
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$app\tools\uninstall.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.ps1 failed" }
+          $left = @(Get-ChildItem -LiteralPath $app -Force | ForEach-Object { $_.Name })
+          if (($left -join ", ") -ne ".env") { throw "left behind: $($left -join ', ')" }
+          if ((Test-Path -LiteralPath $menu) -or (Test-Path $entry)) { throw "the shortcuts or the entry in Settings -> Apps stayed" }
+          Write-Host "Installed with one line, everything imports, and uninstalled."
 
   installer:
     name: Windows installer

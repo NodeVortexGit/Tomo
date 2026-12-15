@@ -1,6 +1,6 @@
-МОДУЛ: pyproject.toml, .env.example, install.sh, packaging/windows/,
-       .github/workflows/build.yml (а за приложението на телефона —
-       android/, виж 47-android)
+МОДУЛ: pyproject.toml, .env.example, install.sh, install.ps1,
+       packaging/windows/, .github/workflows/build.yml (а за
+       приложението на телефона — android/, виж 47-android)
 ЧАСТ: Инсталиране, пакети, настройки и CI
 НАКРАТКО: Как Tomo се инсталира на Windows и Linux, какви пакети ползва и
 как GitHub проверява и сглобява всичко.
@@ -62,6 +62,32 @@
                   embeddinggemma-2 (архивът на чатовете). Може да се пусне
                   отново — каквото вече го има, остава. С -NoModels прави
                   всичко без моделите (за CI).
+  При грешка двата скрипта чакат Enter („Press Enter to close“) само ако
+  някой може да го натисне — не с -NonInteractive (така ги пуска
+  install.ps1).
+  uninstall.ps1 — деинсталирането на Tomo, инсталиран с install.ps1: спира
+                  Tomo, ако работи, маха преките пътища, записа в
+                  Settings › Apps и всичко в папката освен .env; паметта и
+                  моделите в %APPDATA%\tomo и Ollama остават (както при
+                  деинсталатора на .exe-то).
+
+  install.ps1 (в корена) — инсталирането с един ред, без .exe:
+      irm https://raw.githubusercontent.com/NodeVortexGit/Tomo/main/install.ps1 | iex
+    Прави същото като tomo.iss: изтегля кода от GitHub (zip на клона
+    TOMO_REF, по подразбиране main) и uv, подрежда файловете като
+    инсталатора, пуска setup.ps1, setup_models.py и get-model.ps1, прави
+    същите преки пътища (и „Uninstall Tomo“ → uninstall.ps1) и запис в
+    HKCU\...\Uninstall\Tomo, после пуска Tomo (не в CI). Няма изтеглен
+    .exe, затова SmartScreen не пита, а кодът, подаден на iex, не е файл,
+    затова ограничението за скриптове не пречи. Пуснат отново, обновява:
+    спира Tomo, сменя tomo/ и scripts/, пази .venv, .env и персонажите.
+    Над Tomo от .exe-то (има неговия запис {B17E68AD-…}_is1) само обновява
+    файловете и не прави свои преки пътища и запис. Опции (променливи на
+    средата): TOMO_SKIP_MODELS, TOMO_SKIP_OLLAMA, TOMO_MODEL, TOMO_REF.
+    Внимание при промени: целият скрипт е в един блок & { … } (за да не
+    остават променливите му в PowerShell на потребителя), без exit (би
+    затворил прозореца му) и само с ASCII (Windows PowerShell 5.1 чете
+    файл без BOM като ANSI).
 
 4. LINUX — install.sh
   .env от образеца → системни пакети (apt / dnf / pacman / zypper: Python,
@@ -82,8 +108,11 @@
   ollama    — на Windows: скриптовете на инсталатора наистина работят —
               парсват се в Windows PowerShell 5.1, get-model.ps1 -NoModels
               инсталира и пуска Ollama, embeddinggemma-2 прави вектор на
-              реплика и на снимка, setup.ps1 подрежда Python както
-              инсталаторът и всеки пакет се импортира.
+              реплика и на снимка; после истинският ред от README-то
+              (install.ps1 от raw.githubusercontent.com и кодът, и двете от
+              същия commit, без моделите) инсталира Tomo, всеки пакет се
+              импортира, преките пътища и записът са там, а uninstall.ps1
+              маха всичко освен .env.
   installer — на Windows, след успешни test и ollama: изтегля uv.exe,
               сглобява Tomo-Setup-<версия>.exe с Inno Setup (версията е от
               pyproject.toml или от етикета v*), качва го като артефакт и

@@ -87,6 +87,7 @@ try {
 catch {
     Write-Host "The setup didn't finish: $_" -ForegroundColor Yellow
     Write-Host "To try again: Start menu -> Tomo -> Set up Tomo's voice and camera."
-    if ([Environment]::UserInteractive) { Read-Host "Press Enter to close" }
+    # Keeps the window open to read this, when someone can press Enter (not with -NonInteractive, as install.ps1 runs it).
+    if ([Environment]::UserInteractive -and -not ([Environment]::GetCommandLineArgs() -match '^[-/]noni')) { Read-Host "Press Enter to close" }
     exit 1
 }

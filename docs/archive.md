@@ -277,7 +277,31 @@ Environment="LLAMA_ARG_CACHE_RAM=0" "LLAMA_ARG_CTX_CHECKPOINTS=4"
 Всичко се изтегля само веднъж, затова първият път отнема време. После
 стартирайте **Tomo** от менюто „Старт“. Там са и „Tomo settings“ (`.env` в
 Notepad), „Download Tomo's models“ (довършва липсващите модели — може да се
-пусне по всяко време) и „Set up Tomo's voice and camera“.
+пусне по всяко време) и „Set up Tomo's voice and camera“. Инсталаторът не е
+подписан, затова SmartScreen пита за него: *More info* › *Run anyway*.
+
+**Или с един ред в PowerShell**, без .exe:
+
+```powershell
+irm https://raw.githubusercontent.com/NodeVortexGit/Tomo/main/install.ps1 | iex
+```
+
+`install.ps1` прави същото като инсталатора: изтегля кода на Tomo от GitHub
+и го подрежда като инсталатора в `%LOCALAPPDATA%\Programs\Tomo`, пуска
+неговите `setup.ps1` (Visual C++ runtime и Python средата) и `get-model.ps1`
+(Ollama и трите модела), изтегля моделите за глас и камера, прави преките
+пътища в менюто „Старт“ и записа в *Settings › Apps* и накрая пуска Tomo.
+Няма изтеглен файл, който SmartScreen да спре, а скриптът не се записва на
+диска, затова и ограничението за пускане на скриптове в PowerShell не пречи.
+Пуснат отново, обновява Tomo (и такъв, инсталиран с .exe-то), като пази
+`.env` и паметта. Може да се зададат преди реда: `$env:TOMO_SKIP_MODELS = "1"`
+(без гласа, „Hey Tomo“ и камерата), `$env:TOMO_SKIP_OLLAMA = "1"` (без Ollama
+и моделите му, например с LM Studio), `$env:TOMO_MODEL` (друг модел за
+мислене) и `$env:TOMO_REF` (клон, етикет или commit; по подразбиране `main`).
+Деинсталира се от *Settings › Apps › Tomo* или с „Uninstall Tomo“ в менюто
+„Старт“ (`uninstall.ps1`): маха кода, Python средата, преките пътища и
+записа, а пази — както деинсталаторът на .exe-то — `.env`, паметта и
+моделите за глас и камера в `%APPDATA%\tomo`, както и Ollama.
 
 ### 2.3. Linux
 
@@ -808,6 +832,7 @@ tomo/
 ├── docs/                     # документацията: MVP.md, TESTING.md, BUGS.md, archive.md, screenshots/
 ├── drafts/                   # чернови: описанията на модулите за екипа
 ├── install.sh                # инсталаторът за Linux
+├── install.ps1               # инсталирането с един ред в PowerShell (Windows)
 ├── pyproject.toml            # пакетите и зависимостите
 └── .env.example              # образецът на настройките
 ```
@@ -916,7 +941,8 @@ python -m pytest -q
 
 GitHub Actions (`.github/workflows/build.yml`) пуска тестовете на Linux и
 Windows, проверява на Windows скриптовете на инсталатора (Ollama, моделът на
-архива, Python средата на Tomo), сглобява инсталатора за Windows и
+архива, инсталирането с един ред — с истинския ред от README-то — и
+деинсталирането), сглобява инсталатора за Windows и
 приложението за телефона; при етикет `v*` прикача инсталатора и APK файла
 към издание. Подробно — в [TESTING.md](TESTING.md).
 

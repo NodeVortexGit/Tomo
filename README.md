@@ -73,9 +73,27 @@ Tomo е настолно приложение за Windows и Linux — асис
 
 ### Стъпки за стартиране (Windows)
 
+**С един ред в PowerShell** — без .exe и без предупреждението на SmartScreen.
+Отворете PowerShell (от менюто „Старт“) и поставете:
+
+```powershell
+irm https://raw.githubusercontent.com/NodeVortexGit/Tomo/main/install.ps1 | iex
+```
+
+Редът прави същото като инсталатора по-долу — Tomo, неговия Python,
+Microsoft Visual C++ Redistributable (ако липсва), Ollama и моделите, гласа и
+камерата, на същото място и с преките пътища в менюто „Старт“ — и накрая
+пуска Tomo. Пуснат отново, обновява Tomo, като пази настройките и паметта.
+Деинсталира се от *Settings › Apps › Tomo* или от „Uninstall Tomo“ в менюто
+„Старт“.
+
+**Или с инсталатора:**
+
 1. Изтеглете `Tomo-Setup-<версия>.exe` (от страницата *Releases* или като
    артефакт `Tomo-Setup-windows` от GitHub Actions).
-2. Пуснете го и оставете всички отметки. Той сам инсталира всичко: Ollama
+2. Пуснете го и оставете всички отметки. Ако Windows покаже „Windows protected
+   your PC“, натиснете *More info* › *Run anyway* (инсталаторът не е
+   подписан). Той сам инсталира всичко: Ollama
    (ако го няма) и настройките му, Microsoft Visual C++ Redistributable (ако
    липсва — тогава Windows пита веднъж за разрешение), моделите Gemma, BgGPT и
    EmbeddingGemma 2, гласа и камерата — около 15 GB, само веднъж, затова
@@ -154,6 +172,7 @@ tomo/
 ├── android/              # приложението за телефона (Kotlin, Jetpack Compose)
 ├── .github/workflows/    # проверките в GitHub: тестове, инсталатор, приложението за телефона
 ├── install.sh            # инсталаторът за Linux
+├── install.ps1           # инсталирането с един ред в PowerShell (Windows)
 ├── pyproject.toml        # пакетите и зависимостите
 └── .env.example          # образецът на настройките
 ```

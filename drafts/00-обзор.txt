@@ -142,8 +142,8 @@ APK — инсталационният файл на приложение за A
   20–33  тялото (tomo/body/*)
   34–37  помощните скриптове (scripts/*.py)
   38     тестовете (tests/)
-  39     инсталиране, пакети и CI (packaging/, install.sh, pyproject.toml,
-         .github/, .env.example)
+  39     инсталиране, пакети и CI (packaging/, install.sh, install.ps1,
+         pyproject.toml, .github/, .env.example)
   40–41  мозъкът, добавени по-късно: мишката в ръцете на Tomo (hands.py) и
          прозорците на работния плот (desktop.py)
   42     българският глас (scripts/tts_bgtts.py)
