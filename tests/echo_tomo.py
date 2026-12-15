@@ -3,15 +3,22 @@
 this computer, with the tests' key, in a chat that has a line already — and
 an answer to whatever is said: "You said: …".
 
-    python tests/echo_tomo.py [port]       (8765 if not given)
+    python tests/echo_tomo.py [port] [--tunnel]      (port 8765 if not given)
 
-It needs only websockets and cryptography. CI's phone app job runs it, and
-the app's tests with TOMO_ECHO=ws://127.0.0.1:<port>/link.
+It prints where it is: ``echo Tomo on ws://127.0.0.1:<port>/link``; with
+``--tunnel``, also through a Cloudflare quick tunnel, the way Tomo opens one
+(/link on): ``echo Tomo on wss://<words>.trycloudflare.com/link`` once that
+address answers, or ``problem: …`` while Cloudflare refuses.
+
+It needs only websockets and cryptography (with --tunnel, httpx too). CI's
+phone app jobs run it, and the app's tests with TOMO_ECHO=<that address>.
 """
 
 import sys
+import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -30,12 +37,37 @@ def answer(request: dict) -> str:
     return told + "".join(f" (and a picture of {size} bytes)" for size in sizes)
 
 
+said = [""]
+
+
+def tell(state: remote.State) -> None:
+    """What the tunnel says (each thing once), as the tests' address once it
+    answers."""
+    if state.link:
+        line = f"echo Tomo on wss://{urlsplit(state.link).hostname}/link"
+    else:
+        line = f"problem: {state.problem}" if state.problem else ""
+    if line and line != said[0]:
+        said[0] = line
+        print(line, flush=True)
+
+
 def main() -> None:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    args = sys.argv[1:]
+    tunnel = "--tunnel" in args
+    args = [a for a in args if a != "--tunnel"]
+    port = int(args[0]) if args else 8765
     link = phone.Link("Tomo", listen=None).start()
     link.observe(Chat(ChatLine(Role.USER, "I have cheese", at_ms=1_775_030_400_000)))
     server = remote.Server(link, KEY, port=port)
     print(f"echo Tomo on ws://127.0.0.1:{server.port}/link", flush=True)
+    reach = None
+    if tunnel:
+        remote.make_key = lambda: KEY  # the tunnel's server takes the tests' key too
+        folder = Path(tempfile.mkdtemp(prefix="echo-tomo-"))
+        reach = remote.Remote(link, folder, folder / "bin")
+        reach.watch(tell)
+        reach.start()
     try:
         while True:
             for request in link.commands():
@@ -48,6 +80,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if reach is not None:
+            reach.stop()
         server.close()
         link.close()
 
