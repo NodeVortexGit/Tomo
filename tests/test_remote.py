@@ -97,19 +97,21 @@ def test_the_link_carries_the_key_after_the_hash():
 # ---- the web server --------------------------------------------------------------------------------
 
 
-def websocket(port: int):
-    """A WebSocket to the server's /link (entered, as websockets wants it)."""
-    return ws_connect(f"ws://127.0.0.1:{port}/link", compression=None, max_size=None, open_timeout=5).__enter__()
+def websocket(where: int | str):
+    """A WebSocket to the server's /link — on this computer (its port), or
+    at an address (wss://…/link) — entered, as websockets wants it."""
+    url = where if isinstance(where, str) else f"ws://127.0.0.1:{where}/link"
+    return ws_connect(url, compression=None, max_size=None, open_timeout=20).__enter__()
 
 
 class WebClient:
     """A phone or a browser on the internet link, as it's done there."""
 
-    def __init__(self, port: int, key: bytes, hello: bool = True) -> None:
-        self.ws = websocket(port)
+    def __init__(self, where: int | str, key: bytes, hello: bool = True) -> None:
+        self.ws = websocket(where)
         mine = os.urandom(remote.NONCE_BYTES)
         self.ws.send(mine)
-        theirs = self.ws.recv(timeout=5)
+        theirs = self.ws.recv(timeout=20)
         to_server, to_client = remote.session_keys(key, mine, theirs)
         self.sealer, self.opener = remote.Sealer(to_server), remote.Opener(to_client)
         self.got: list[dict] = []
@@ -404,6 +406,18 @@ def test_cloudflared_is_the_one_asked_for_else_on_the_path_else_tomos_own(tmp_pa
     assert remote.cloudflared(tmp_path / "tools", fetch=offline) == got  # old, but there's no newer
     remote.cloudflared(tmp_path / "tools", fetch=fetch)
     assert len(fetched) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' job objects")
+def test_on_windows_cloudflared_ends_with_tomo_even_when_tomo_is_killed():
+    process = remote.spawn([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert process.tomo_job, "not in a job"
+        remote.untie(process)  # as the system does when Tomo ends, however it ends
+        process.wait(10)
+    finally:
+        remote.end(process)
+    assert process.tomo_job is None
 
 
 # ---- /link --------------------------------------------------------------------------------------

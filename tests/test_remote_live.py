@@ -1,0 +1,142 @@
+"""The internet link through a real Cloudflare quick tunnel, as it's used:
+Tomo's own copy of cloudflared, downloaded from Cloudflare's releases, opens
+a trycloudflare.com address; a phone (played here in Python) and a browser
+(Chromium, with Playwright) reach Tomo through it, sealed with the link's
+key; a new link shuts out the old one, and closing it ends cloudflared.
+
+Run only where trycloudflare.com can be reached, with TOMO_LIVE_TUNNEL=1 (CI's
+"internet link" job does). Cloudflare limits how many quick tunnels it
+gives out: if it keeps refusing (429) for OPEN_SECS, the tests skip, saying so."""
+
+import os
+import time
+import urllib.request
+
+import pytest
+from websockets.exceptions import WebSocketException
+
+from tomo import phone, remote
+from tomo.events import Chat, ChatLine, Role
+
+from test_phone import requests
+from test_remote import WebClient
+
+pytestmark = pytest.mark.skipif(os.environ.get("TOMO_LIVE_TUNNEL") != "1",
+                                reason="through Cloudflare: set TOMO_LIVE_TUNNEL=1 where trycloudflare.com is reached")
+
+OPEN_SECS = 300.0  # for the tunnel to open (Remote tries again when Cloudflare refuses)
+REACH_SECS = 90.0  # for its new address to answer, once it's open
+WAIT = 30.0  # for a message, there and back through Cloudflare
+
+
+@pytest.fixture(scope="module")
+def tunnel(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("live")
+    link = phone.Link("Tomo", listen=None).start()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(remote.shutil, "which", lambda name: None)  # Tomo's own copy, as on most computers
+        r = remote.Remote(link, folder, folder / "bin")
+        r.start()
+        try:
+            deadline = time.monotonic() + OPEN_SECS
+            while not (state := r.state()).link and time.monotonic() < deadline:
+                time.sleep(0.5)
+            if not state.link:
+                if "too many requests" in state.problem:
+                    print("::warning::Cloudflare gave no quick tunnel (429): the live tests didn't run")
+                    pytest.skip(f"Cloudflare gives out no quick tunnels here now: {state.problem}")
+                pytest.fail(f"no tunnel in {OPEN_SECS:.0f} s: {state.problem}")
+            program = folder / "bin" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+            assert program.is_file(), "cloudflared wasn't downloaded to Tomo's tools"
+            print("the tunnel is open:", remote.parse_link(state.link)[0])
+            yield link, r
+        finally:
+            process = r.tunnel.process if r.tunnel is not None else None
+            r.stop()
+            link.close()
+    assert process is None or process.poll() is not None, "cloudflared stayed on after the link closed"
+
+
+def socket_address(link: str) -> str:
+    address, _ = remote.parse_link(link)
+    return "wss://" + address.removeprefix("https://") + "/link"
+
+
+def reached(link: str, key: bytes | None = None, hello: bool = True) -> WebClient:
+    """A phone on the link through Cloudflare — tried again while the new
+    address isn't known everywhere yet, or Cloudflare can't find the tunnel."""
+    deadline = time.monotonic() + REACH_SECS
+    while True:
+        try:
+            return WebClient(socket_address(link), key or remote.parse_link(link)[1], hello=hello)
+        except (OSError, WebSocketException) as e:
+            if time.monotonic() > deadline:
+                raise
+            print("not reached yet:", repr(e))
+            time.sleep(3)
+
+
+def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
+    link, r = tunnel
+    client = reached(r.state().link)
+    hello = client.next("hello", WAIT)
+    assert (hello["app"], hello["name"]) == ("tomo", "Tomo")
+    client.next("transcript", WAIT)
+    assert requests(link, "connected", timeout=WAIT)[-1]["name"] == "test"
+    client.send(type="say", text="Hello from far away", pictures=[])
+    assert requests(link, "say", timeout=WAIT)[-1]["text"] == "Hello from far away"
+    long = "Tomo says: " + "word " * 40_000  # a few pieces of the seal's CHUNK, through Cloudflare
+    link.observe(Chat(ChatLine(Role.ASSISTANT, long, at_ms=1)))
+    assert client.next("line", WAIT)["text"] == long
+    client.send(type="ping")
+    client.next("pong", WAIT)
+    client.close()
+    requests(link, "disconnected", timeout=WAIT)
+
+    address, _ = remote.parse_link(r.state().link)
+    asked = urllib.request.Request(address + "/", headers={"User-Agent": "Mozilla/5.0 (Tomo's tests)"})
+    with urllib.request.urlopen(asked, timeout=WAIT) as page:  # the page, as Cloudflare passes it on
+        assert page.status == 200 and page.read() == remote.PAGE.read_bytes()
+        assert "script-src 'sha256-" in page.headers["Content-Security-Policy"]
+
+
+def test_a_browser_reaches_tomo_through_cloudflare(tunnel):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    link, r = tunnel
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+            page.goto(r.state().link, timeout=REACH_SECS * 1000)
+            sync_api.expect(page.locator("#status")).to_contain_text("over the internet", timeout=WAIT * 1000)
+            requests(link, "connected", timeout=WAIT)
+            page.locator("#text").fill("Hello from a browser")
+            page.locator("#text").press("Enter")
+            assert requests(link, "say", timeout=WAIT)[-1]["text"] == "Hello from a browser"
+            link.observe(Chat(ChatLine(Role.ASSISTANT, "Hello, browser! I hear you.", at_ms=2)))
+            sync_api.expect(page.locator("#chat .bubble").last).to_have_text("Hello, browser! I hear you.",
+                                                                            timeout=WAIT * 1000)
+            if folder := os.environ.get("TOMO_SCREENSHOTS"):
+                page.screenshot(path=os.path.join(folder, f"through-cloudflare-{os.name}.png"))
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+def test_a_new_link_shuts_out_the_old_one_through_cloudflare(tunnel):
+    link, r = tunnel
+    old = r.state().link
+    client = reached(old)
+    client.next("hello", WAIT)
+    r.renew()
+    assert client.next("bye", WAIT)["reason"] == "closed"
+    new = r.state().link
+    assert new != old and remote.parse_link(new)[0] == remote.parse_link(old)[0]  # the same address
+    stale = reached(old)
+    assert stale.closed_with(WAIT) == remote.WRONG_KEY  # the close code, through Cloudflare too
+    fresh = reached(new)
+    fresh.next("hello", WAIT)
+    fresh.close()

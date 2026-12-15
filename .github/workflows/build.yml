@@ -1,4 +1,5 @@
-# Tests on Linux and Windows; on Windows, also the installer,
+# Tests on Linux and Windows; on both, the internet link through a real
+# Cloudflare quick tunnel, with a browser; on Windows, also the installer,
 # Tomo-Setup-<version>.exe; and the phone app, Tomo-phone.apk (android/) —
 # both kept as build artifacts, and attached to the GitHub release when a
 # version tag (v0.2.0, …) is pushed.
@@ -36,6 +37,34 @@ jobs:
           uv pip install -r pyproject.toml --extra dev
       - name: Tests
         run: uv run --no-sync pytest -q
+
+  internet-link:
+    name: The internet link through a real Cloudflare tunnel — ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Python, Tomo's packages, and Chromium for Playwright
+        run: |
+          uv venv --python 3.12
+          uv pip install -r pyproject.toml --extra dev playwright
+          uv run --no-sync playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - name: The page in Chromium; then Tomo's own cloudflared opens a quick tunnel, and a phone and a browser reach Tomo through trycloudflare.com
+        timeout-minutes: 15
+        env:
+          TOMO_LIVE_TUNNEL: "1"
+          TOMO_SCREENSHOTS: ${{ runner.temp }}
+        run: uv run --no-sync pytest -q -rs -s tests/test_remote.py tests/test_remote_page.py tests/test_remote_live.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: internet-link-${{ matrix.os }}
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
 
   ollama:
     name: The installer's scripts work — Ollama, the archive's model, Tomo's Python (Windows)
@@ -104,10 +133,11 @@ jobs:
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Tomo"
           $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomo"
           Push-Location $app
-          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone; print('All of Tomo imports; torch', torch.__version__)"
+          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone, tomo.remote; print('All of Tomo imports; torch', torch.__version__)"
           $imported = $LASTEXITCODE
           Pop-Location
           if ($imported -ne 0) { throw "Tomo's packages don't all import" }
+          if (-not (Test-Path -LiteralPath "$app\tomo\remote.html")) { throw "the internet link's page (tomo\remote.html) isn't installed" }
           foreach ($name in "Tomo", "Set up Tomo's voice and camera", "Download Tomo's models", "Tomo settings", "Uninstall Tomo") {
             if (-not (Test-Path -LiteralPath (Join-Path $menu "$name.lnk"))) { throw "no Start menu shortcut: $name" }
           }
@@ -126,7 +156,7 @@ jobs:
 
   installer:
     name: Windows installer
-    needs: [test, ollama]
+    needs: [test, ollama] # not internet-link: a release shouldn't wait on Cloudflare giving out tunnels
     runs-on: windows-2022
     permissions:
       contents: write # to attach the installer to a release

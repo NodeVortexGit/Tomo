@@ -454,16 +454,14 @@ def spawn(command: list[str]) -> subprocess.Popen:
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace", creationflags=flags)
     if sys.platform == "win32":
-        tie_to_tomo(process)
+        process.tomo_job = tie_to_tomo(process)
     return process
 
 
-JOBS: list = []  # Windows job objects, open while Tomo runs
-
-
-def tie_to_tomo(process: subprocess.Popen) -> None:
+def tie_to_tomo(process: subprocess.Popen) -> int | None:
     """Windows: put cloudflared in a job that ends it when Tomo ends, even
-    when Tomo is killed (the system closes the job's last handle, Tomo's)."""
+    when Tomo is killed (the system closes the job's last handle, Tomo's).
+    The job's handle, which :func:`untie` closes once cloudflared has ended."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -485,18 +483,33 @@ def tie_to_tomo(process: subprocess.Popen) -> None:
         kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
         kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
         kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         job = kernel32.CreateJobObjectW(None, None)
         if not job:
             raise ctypes.WinError(ctypes.get_last_error())
         info = Extended()
         info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        if not kernel32.AssignProcessToJobObject(job, int(process._handle)):  # noqa: SLF001
-            raise ctypes.WinError(ctypes.get_last_error())
-        JOBS.append(job)
+        if not (kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+                and kernel32.AssignProcessToJobObject(job, int(process._handle))):  # noqa: SLF001
+            error = ctypes.WinError(ctypes.get_last_error())
+            kernel32.CloseHandle(job)
+            raise error
+        return job
     except Exception as e:  # noqa: BLE001 - it still runs, it just might outlive a killed Tomo
         log.debug("cloudflared isn't tied to Tomo: %s", e)
+        return None
+
+
+def untie(process: subprocess.Popen) -> None:
+    """Windows: close cloudflared's job (which ends it, if it's still on)."""
+    job, process.tomo_job = getattr(process, "tomo_job", None), None
+    if job:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle(job)
 
 
 def end(process: subprocess.Popen) -> None:
@@ -578,6 +591,7 @@ class Tunnel:
                 if not up:
                     self.tell(None, problem, 0)
         process.wait()
+        untie(process)
         self.process = None
         return up, problem or f"cloudflared stopped (exit code {process.returncode})"
 
