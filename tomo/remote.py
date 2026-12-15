@@ -441,6 +441,8 @@ def trouble(line: str) -> str | None:
     """What went wrong, if this line of cloudflared's says so."""
     stamped = STAMPED.match(line)
     if stamped is None:
+        if "buffer size" in line:
+            return None  # quic-go, on Linux: it would like bigger UDP buffers; the tunnel works all the same
         return line.strip()[:240] or None  # its last words, as it stops
     if stamped["level"] != "ERR":
         return None

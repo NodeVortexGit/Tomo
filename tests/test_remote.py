@@ -333,6 +333,10 @@ def test_trouble_is_read_from_what_cloudflared_prints():
     assert "too many requests" in remote.plainly(remote.trouble(REFUSED))
     lines = STARTED.splitlines()
     assert remote.trouble(lines[1]) is None  # just news
+    # through Go's own log (no level), as it starts on Linux: news too
+    assert remote.trouble("2026/12/15 10:21:47 failed to sufficiently increase receive buffer size (was: 1024 "
+                          "kiB, wanted: 7168 kiB, got: 2048 kiB). See https://github.com/quic-go/quic-go/wiki/"
+                          "UDP-Buffer-Sizes for details.") is None
     assert remote.trouble(lines[7]) == "lookup cfd-features.argotunnel.com: no such host"
     assert remote.ADDRESS.search(lines[4]).group(0) == ADDRESS
     assert remote.UP in REGISTERED
