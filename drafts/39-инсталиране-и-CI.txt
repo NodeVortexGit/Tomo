@@ -118,7 +118,9 @@ TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
               TOMO_LIVE_TUNNEL=1 — през истински тунел на Cloudflare, с
               cloudflared, изтеглена от самия Tomo. Снимките на страницата
               остават като артефакт. Ако Cloudflare откаже тунел за 5
-              минути, тестовете през него се прескачат с предупреждение.
+              минути или DNS на новия адрес не стигне до машината и за 5
+              минути повече, тестовете през него се прескачат с
+              предупреждение (до 20 минути общо).
   ollama    — на Windows: скриптовете на инсталатора наистина работят —
               парсват се в Windows PowerShell 5.1, get-model.ps1 -NoModels
               инсталира и пуска Ollama, embeddinggemma-2 прави вектор на
@@ -141,8 +143,9 @@ TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
               артефакт и при етикет v* го прикача към изданието.
   android-tunnel — на ubuntu-24.04: echo_tomo.py --tunnel отваря тунел на
               Cloudflare с кода на Tomo, а EchoTomoTest минава през него
-              (wss://…trycloudflare.com/link). При отказ от Cloudflare за 5
-              минути — предупреждение.
+              (wss://…trycloudflare.com/link) — заместникът дава адреса
+              чак когато отговаря от машината. При отказ от Cloudflare или
+              адрес без DNS (до 10 минути общо) — предупреждение.
   internet-link и android-tunnel не спират изданието: installer чака само
   test и ollama.
 
