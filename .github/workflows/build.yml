@@ -56,7 +56,7 @@ jobs:
           uv pip install -r pyproject.toml --extra dev playwright
           uv run --no-sync playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - name: The page in Chromium; then Tomo's own cloudflared opens a quick tunnel, and a phone and a browser reach Tomo through trycloudflare.com
-        timeout-minutes: 15
+        timeout-minutes: 20 # Cloudflare may refuse a tunnel for 5 minutes, then take minutes to publish its address
         env:
           TOMO_LIVE_TUNNEL: "1"
           TOMO_SCREENSHOTS: ${{ runner.temp }}
@@ -269,20 +269,26 @@ jobs:
         run: |
           python -m pip install --quiet "websockets>=15" "cryptography>=42" httpx
           python tests/echo_tomo.py 8765 --tunnel > "$RUNNER_TEMP/echo-tomo.log" 2>&1 &
-          # Tomo's code tries again while Cloudflare refuses (5 s, 15 s, 30 s, …)
-          for i in $(seq 300); do
+          # Tomo's code tries again while Cloudflare refuses (5 s, 15 s, 30 s, …), and the
+          # stand-in gives the address once it answers here (Cloudflare's DNS can take minutes)
+          for i in $(seq 600); do
             address=$(grep -o -m 1 "wss://[a-z0-9-]*\.trycloudflare\.com/link" "$RUNNER_TEMP/echo-tomo.log" || true)
             if [ -n "$address" ]; then
               echo "address=$address" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            grep -q "^problem: no DNS for the tunnel's address" "$RUNNER_TEMP/echo-tomo.log" && break
             sleep 1
           done
           cat "$RUNNER_TEMP/echo-tomo.log"
-          if grep -q "too many requests" "$RUNNER_TEMP/echo-tomo.log"; then
-            echo "::warning::Cloudflare gave out no quick tunnel to this runner in 5 minutes (too many requests): the app's tests through it didn't run"
-            exit 0
-          fi
+          case "$(grep "^problem:" "$RUNNER_TEMP/echo-tomo.log" | tail -n 1)" in
+            *"too many requests"*)
+              echo "::warning::Cloudflare gave out no quick tunnel to this runner (too many requests): the app's tests through it didn't run"
+              exit 0 ;;
+            *"no DNS for the tunnel's address"*)
+              echo "::warning::Cloudflare's DNS didn't publish the tunnel's new address in minutes: the app's tests through it didn't run"
+              exit 0 ;;
+          esac
           exit 1
 
       - name: The app's internet-link tests, through Cloudflare

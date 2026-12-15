@@ -8,14 +8,19 @@ an answer to whatever is said: "You said: …".
 It prints where it is: ``echo Tomo on ws://127.0.0.1:<port>/link``; with
 ``--tunnel``, also through a Cloudflare quick tunnel, the way Tomo opens one
 (/link on): ``echo Tomo on wss://<words>.trycloudflare.com/link`` once that
-address answers, or ``problem: …`` while Cloudflare refuses.
+address answers from here, or ``problem: …`` while it doesn't — Cloudflare
+refuses a tunnel for now, or its DNS is slow to publish the new address
+(``problem: no DNS for the tunnel's address …`` once it has waited DNS_SECS
+past Tomo's own REACH_SECS).
 
 It needs only websockets and cryptography (with --tunnel, httpx too). CI's
 phone app jobs run it, and the app's tests with TOMO_ECHO=<that address>.
 """
 
+import socket
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,6 +31,8 @@ from tomo import phone, remote
 from tomo.events import Chat, ChatLine, Role
 
 KEY = bytes(range(32))  # the tests' key (as in test_remote.py and the app's SealTest)
+DNS_SECS = 300.0  # more, for an address Tomo gave out before it answered here
+NO_DNS = "no DNS for the tunnel's address"  # CI's cue: Cloudflare's doing, not the app's
 
 
 def answer(request: dict) -> str:
@@ -38,18 +45,54 @@ def answer(request: dict) -> str:
 
 
 said = [""]
+printing = threading.Lock()
+current: list[str | None] = [None]  # the link given out last
+waiting: set[str] = set()
+
+
+def say(line: str) -> None:
+    """A line, unless it was the last one said."""
+    with printing:
+        if line and line != said[0]:
+            said[0] = line
+            print(line, flush=True)
 
 
 def tell(state: remote.State) -> None:
-    """What the tunnel says (each thing once), as the tests' address once it
-    answers."""
-    if state.link:
-        line = f"echo Tomo on wss://{urlsplit(state.link).hostname}/link"
-    else:
-        line = f"problem: {state.problem}" if state.problem else ""
-    if line and line != said[0]:
-        said[0] = line
-        print(line, flush=True)
+    """What the tunnel says (each thing once): the tests' address once it
+    answers from here, else what's in the way."""
+    current[0] = state.link
+    if state.link and not state.problem:
+        say(f"echo Tomo on wss://{urlsplit(state.link).hostname}/link")
+    elif state.link:  # given out before it answered here: Cloudflare's DNS may be slow
+        say(f"problem: {state.problem}")
+        if state.link not in waiting:
+            waiting.add(state.link)
+            threading.Thread(target=wait_for, args=(state.link,), daemon=True).start()
+    elif state.problem:
+        say(f"problem: {state.problem}")
+
+
+def wait_for(link: str) -> None:
+    """The tests' address once a link given out early answers from here —
+    or, after DNS_SECS, why it doesn't."""
+    address, _ = remote.parse_link(link)
+    host = urlsplit(link).hostname
+    deadline = time.monotonic() + DNS_SECS
+    while (problem := remote.answers(address)) is not None:
+        if current[0] != link:
+            return  # a new link since
+        if time.monotonic() > deadline:
+            try:
+                socket.getaddrinfo(host, 443)
+            except socket.gaierror:
+                say(f"problem: {NO_DNS} from here in {remote.REACH_SECS + DNS_SECS:.0f} s: {problem}")
+            else:
+                say(f"problem: the tunnel's address doesn't answer: {problem}")
+            return
+        time.sleep(5)
+    if current[0] == link:
+        say(f"echo Tomo on wss://{host}/link")
 
 
 def main() -> None:

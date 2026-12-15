@@ -6,10 +6,14 @@ key; a new link shuts out the old one, and closing it ends cloudflared.
 
 Run only where trycloudflare.com can be reached, with TOMO_LIVE_TUNNEL=1 (CI's
 "internet link" job does). Cloudflare limits how many quick tunnels it
-gives out: if it keeps refusing (429) for OPEN_SECS, the tests skip, saying so."""
+gives out: if it keeps refusing (429) for OPEN_SECS, the tests skip, saying so.
+Its DNS can be slow to publish a new address, too: Tomo gives the link out
+anyway after its REACH_SECS, and the tests wait DNS_SECS more for it — then
+skip, saying so, if the name still doesn't resolve."""
 
 import os
 import re
+import socket
 import time
 import urllib.request
 
@@ -27,6 +31,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("TOMO_LIVE_TUNNEL") != "1",
 
 OPEN_SECS = 300.0  # for the tunnel to open (Remote tries again when Cloudflare refuses)
 REACH_SECS = 90.0  # for its new address to answer, once it's open
+DNS_SECS = 300.0  # more, for an address given out before it answered here
 WAIT = 30.0  # for a message, there and back through Cloudflare
 
 
@@ -47,7 +52,8 @@ def tunnel(tmp_path_factory):
                     print("::warning::Cloudflare gave no quick tunnel (429): the live tests didn't run")
                     pytest.skip(f"Cloudflare gives out no quick tunnels here now: {state.problem}")
                 pytest.fail(f"no tunnel in {OPEN_SECS:.0f} s: {state.problem}")
-            assert state.problem == "", state.problem  # its address answered here before it was handed out
+            if state.problem:  # given out before its address answered here
+                waited_out(state.link)
             program = folder / "bin" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
             assert program.is_file(), "cloudflared wasn't downloaded to Tomo's tools"
             print("the tunnel is open:", remote.parse_link(state.link)[0])
@@ -57,6 +63,50 @@ def tunnel(tmp_path_factory):
             r.stop()
             link.close()
     assert process is None or process.poll() is not None, "cloudflared stayed on after the link closed"
+
+
+def resolves(host: str) -> bool:
+    try:
+        socket.getaddrinfo(host, 443)
+    except socket.gaierror:
+        return False
+    return True
+
+
+def known_to_cloudflare(host: str) -> str:
+    """Whether Cloudflare's own resolver has the name: was it Cloudflare's DNS
+    that was slow, or this runner's?"""
+    import httpx
+
+    try:
+        answer = httpx.get("https://cloudflare-dns.com/dns-query", params={"name": host, "type": "A"},
+                           headers={"Accept": "application/dns-json"}, timeout=10.0).json()
+    except Exception as e:  # noqa: BLE001 - only a hint in the log
+        return f"unknown ({type(e).__name__})"
+    return "yes" if answer.get("Status") == 0 and answer.get("Answer") else f"no (status {answer.get('Status')})"
+
+
+def waited_out(link: str) -> None:
+    """A link Tomo gave out before its address answered here (after its own
+    REACH_SECS): the tests go on once it does — or skip, saying so, if the
+    name still doesn't resolve in DNS_SECS (Cloudflare's DNS hasn't published
+    it); anything else in the way is a failure."""
+    address, _ = remote.parse_link(link)
+    host = address.removeprefix("https://")
+    started = told = time.monotonic()
+    while (problem := remote.answers(address)) is not None:
+        if time.monotonic() - started > DNS_SECS:
+            if not resolves(host):
+                print(f"::warning::Cloudflare's DNS didn't publish the tunnel's address in "
+                      f"{remote.REACH_SECS + DNS_SECS:.0f} s: the live tests didn't run")
+                pytest.skip(f"the tunnel's address doesn't resolve here: {problem}")
+            pytest.fail(f"the tunnel's address doesn't answer: {problem}")
+        if time.monotonic() - told > 30:
+            told = time.monotonic()
+            print(f"not answering yet: {problem}; known to Cloudflare's resolver: {known_to_cloudflare(host)}")
+        time.sleep(5)
+    print(f"::warning::the tunnel's address answered here {remote.REACH_SECS + time.monotonic() - started:.0f} s "
+          "after it opened: Tomo gave it out before that, saying so")
 
 
 def socket_address(link: str) -> str:
