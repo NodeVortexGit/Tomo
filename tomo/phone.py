@@ -1,5 +1,6 @@
-"""Tomo on the phone: a link over Bluetooth to Tomo's Android app
-(android/), to use Tomo from across the room.
+"""Tomo on the phone: the link to Tomo's Android app (android/) — over
+Bluetooth from across the room, and through the internet link (remote.py)
+from anywhere, for the app and for a browser.
 
 The phone shows the chat as the computer does — every line with its
 pictures, and the reply as it's being written — and a small Tomo walking
@@ -14,7 +15,9 @@ Over Bluetooth Classic (RFCOMM), as a service with Tomo's UUID, for phones
 paired with this computer only (the link has to be authenticated and
 encrypted): on Windows with Python's own Bluetooth sockets, the service made
 known to phones with WSASetService; on Linux through BlueZ, as a profile
-over D-Bus (jeepney). One phone at a time: a new one takes over.
+over D-Bus (jeepney). The internet link hands its connections over with
+:meth:`Link.attach`, once they've shown they have its key. One phone (or
+browser) at a time: a new one takes over, and the one before is told so.
 
 The protocol is a line of JSON at a time, both ways (UTF-8, ``\\n`` after
 each). The computer sends:
@@ -31,7 +34,11 @@ each). The computer sends:
 * ``look`` {image} — her picture: WebP, base64, LOOK_PX square;
 * ``picture`` {id, image} — a picture in the chat that the phone asked for:
   JPEG, base64 (null: it's gone);
-* ``pong``; ``bye`` — Tomo is closing.
+* ``remote`` {link} — the internet link as it is now (null: closed), to
+  a phone on Bluetooth only, so it can carry on from anywhere;
+* ``pong``; ``bye`` {reason} — the link ends: ``elsewhere`` (another phone
+  or browser took over: don't take it back unasked), ``closed`` (the
+  internet link was closed or made anew), or none (Tomo is closing).
 
 The phone sends ``hello`` {device, version}; ``say`` {text, pictures:
 [JPEG, base64…]}; ``walk`` {x} — 0 the left of the screen … 1 the right;
@@ -86,6 +93,8 @@ LOOK_QUALITY = 75  # WebP
 WHERE_HZ = 10.0  # where she is: at most this often, and only when it changes
 RETRY_SECS = 60.0  # no Bluetooth (or it went away): look again this much later
 BLUEZ_CHANNEL = 22  # the profile's RFCOMM channel, on Linux
+BYE_SECS = 0.5  # time for a last message to go out, before the link is closed
+BLUETOOTH, INTERNET = "bluetooth", "internet"  # how a phone came
 
 
 class Unavailable(Exception):
@@ -205,6 +214,7 @@ class Phone:
 
     sock: socket.socket
     address: str
+    via: str = BLUETOOTH  # or INTERNET
     name: str = ""
     lock: threading.Condition = field(default_factory=threading.Condition)
     outgoing: deque = field(default_factory=deque)  # (type, encoded line), in order
@@ -238,11 +248,12 @@ class Phone:
 class Link:
     """Tomo's side: listens for the phone and keeps what it's to be shown.
     ``name`` is Tomo's, as the phone shows it; ``listen`` makes the listener
-    (Bluetooth: :func:`bluetooth`; the tests give one over TCP)."""
+    (Bluetooth: :func:`bluetooth`; the tests give one over TCP; None: none —
+    the internet link alone, which hands its phones over with :meth:`attach`)."""
 
-    def __init__(self, name: str = "Tomo", listen=None) -> None:
+    def __init__(self, name: str = "Tomo", listen=BLUETOOTH) -> None:
         self.name = name
-        self.listen = listen or bluetooth
+        self.listen = bluetooth if listen == BLUETOOTH else listen
         self.lock = threading.Lock()
         # What a phone that connects is shown.
         self.lines: deque[dict] = deque(maxlen=KEPT_LINES)
@@ -257,10 +268,12 @@ class Link:
         self.last_look = 0.0
         self.last_where = 0.0
         self.thread: threading.Thread | None = None
+        self.remote: str | None = None  # the internet link, for a phone on Bluetooth
 
     def start(self) -> Link:
-        self.thread = threading.Thread(target=self._accepting, name="tomo-phone", daemon=True)
-        self.thread.start()
+        if self.listen is not None:
+            self.thread = threading.Thread(target=self._accepting, name="tomo-phone", daemon=True)
+            self.thread.start()
         return self
 
     @property
@@ -340,17 +353,33 @@ class Link:
             phone.where = where
             phone.lock.notify()
 
+    def set_remote(self, link: str | None) -> None:
+        """The internet link has changed (None: it's closed): kept for a
+        phone on Bluetooth, and passed on to the one connected now."""
+        with self.lock:
+            self.remote = link
+            if self.phone is not None and self.phone.via == BLUETOOTH:
+                self.phone.send({"type": "remote", "link": link})
+
+    def drop(self, via: str, reason: str = "closed") -> None:
+        """Let go of the phone in use if it came this way (the internet link
+        is closing, or its key has changed)."""
+        with self.lock:
+            phone = self.phone if self.phone is not None and self.phone.via == via else None
+            if phone is not None:
+                self.phone = None
+        if phone is not None:
+            say_bye(phone, reason)
+            log.info("the phone was let go (%s): %s", reason, phone.name or phone.address)
+            self.requests.put({"type": "disconnected", "name": phone.name or phone.address})
+
     def close(self) -> None:
         """Tomo is closing: tell the phone, and stop listening."""
         self.closing.set()
         with self.lock:
             phone, self.phone = self.phone, None
         if phone is not None:
-            phone.send({"type": "bye"})
-            deadline = time.monotonic() + 0.5  # time for it to go out
-            while phone.outgoing and time.monotonic() < deadline:
-                time.sleep(0.02)
-            phone.close()
+            say_bye(phone, None)
         listener = self.listener
         if listener is not None:
             listener.close()
@@ -400,7 +429,7 @@ class Link:
             log.info("waiting for a phone")
             try:
                 while not self.closing.is_set():
-                    self._attach(*listener.accept())
+                    self.attach(*listener.accept())
             except OSError as e:
                 if not self.closing.is_set():
                     log.info("the phone link stopped listening: %s", e)
@@ -409,14 +438,17 @@ class Link:
                 self.listener = None
                 listener.close()
 
-    def _attach(self, sock: socket.socket, address: str) -> None:
-        """A phone connected: it takes over from the last one, and is shown
-        the chat as it is."""
-        phone = Phone(sock, address)
+    def attach(self, sock, address: str, via: str = BLUETOOTH) -> None:
+        """A phone connected (``sock``: a socket, or anything that reads and
+        writes like one): it takes over from the last one, which is told so,
+        and is shown the chat as it is."""
+        phone = Phone(sock, address, via)
         with self.lock:
             old, self.phone = self.phone, phone
             phone.send({"type": "hello", "app": "tomo", "version": VERSION, "name": self.name,
                         "computer": host.node()})
+            if via == BLUETOOTH:
+                phone.send({"type": "remote", "link": self.remote})
             phone.send({"type": "transcript", "lines": list(self.lines)})
             if self.draft:
                 phone.send({"type": "draft", "text": self.draft})
@@ -424,9 +456,9 @@ class Link:
             phone.send({"type": "hidden", "on": self.hidden})
         if old is not None:
             log.info("a phone took over from %s", old.name or old.address)
-            old.close()
+            say_bye(old, "elsewhere")
         self.last_look = self.last_where = 0.0
-        log.info("a phone connected: %s", address)
+        log.info("a phone connected (%s): %s", via, address)
         threading.Thread(target=self._reading, args=(phone,), name="tomo-phone-in", daemon=True).start()
         threading.Thread(target=self._writing, args=(phone,), name="tomo-phone-out", daemon=True).start()
 
@@ -517,6 +549,16 @@ class Link:
         except OSError:
             pass
         self._detach(phone)
+
+
+def say_bye(phone: Phone, reason: str | None) -> None:
+    """Tell a phone the link ends (and why), give that a moment to go out,
+    and close it."""
+    phone.send({"type": "bye", "reason": reason} if reason else {"type": "bye"})
+    deadline = time.monotonic() + BYE_SECS
+    while phone.outgoing and time.monotonic() < deadline:
+        time.sleep(0.02)
+    phone.close()
 
 
 # ---- listening ---------------------------------------------------------------------------------

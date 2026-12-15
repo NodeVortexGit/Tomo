@@ -15,15 +15,16 @@ def store():
     return Store(None)
 
 
-def test_typing_a_slash_offers_the_two_commands_then_what_each_can_do():
+def test_typing_a_slash_offers_the_three_commands_then_what_each_can_do():
     fills = lambda text: [c.fill for c in suggestions(text)]  # noqa: E731
     assert suggestions("hello") == []
-    # "/": only the two commands, /memory and /timer.
-    assert fills("/") == [c.fill for c in slash.MAIN] == ["/memory ", "/timer "]
+    # "/": only the three commands, /memory, /timer and /link.
+    assert fills("/") == [c.fill for c in slash.MAIN] == ["/memory ", "/timer ", "/link "]
     assert fills("/mem") == fills("/memory") == ["/memory "]
     # The command and a space: what it can do.
     assert fills("/memory ") == ["/memory add ", "/memory list", "/memory forget "]
     assert fills("/timer ") == ["/timer ", "/timer list", "/timer cancel"]
+    assert fills("/link ") == ["/link on", "/link off", "/link new"]
     assert fills("/TIMER L") == ["/timer list"]
     # Typing the arguments: the line being used stays as a reminder.
     assert fills("/memory add I like tea") == ["/memory add "]

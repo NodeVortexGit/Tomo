@@ -49,6 +49,7 @@ Name: "autostart"; Description: "Start Tomo when I sign in"; Flags: unchecked
 
 [Files]
 Source: "..\..\tomo\*.py"; DestDir: "{app}\tomo"; Flags: ignoreversion
+Source: "..\..\tomo\*.html"; DestDir: "{app}\tomo"; Flags: ignoreversion
 Source: "..\..\tomo\body\*.py"; DestDir: "{app}\tomo\body"; Flags: ignoreversion
 Source: "..\..\tomo\body\*.glsl"; DestDir: "{app}\tomo\body"; Flags: ignoreversion
 Source: "..\..\scripts\*.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -84,3 +85,6 @@ Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\tomo\__pycache__"
 Type: filesandordirs; Name: "{app}\tomo\body\__pycache__"
 Type: filesandordirs; Name: "{app}\scripts\__pycache__"
+; Cloudflare's cloudflared, which Tomo downloads the first time its internet link opens (remote.py)
+Type: files; Name: "{app}\tools\cloudflared.exe"
+Type: files; Name: "{app}\tools\cloudflared.exe.part"

@@ -136,7 +136,7 @@
                 Remove-Item (Join-Path $app $folder) -Recurse -Force -ErrorAction SilentlyContinue
             }
             $files = @(
-                @("tomo\*.py", "tomo"), @("tomo\body\*.py", "tomo\body"), @("tomo\body\*.glsl", "tomo\body"),
+                @("tomo\*.py", "tomo"), @("tomo\*.html", "tomo"), @("tomo\body\*.py", "tomo\body"), @("tomo\body\*.glsl", "tomo\body"),
                 @("scripts\*.py", "scripts"), @("assets\characters\*.vrm", "assets\characters"),
                 @("assets\grammar\*.json", "assets\grammar"),
                 @("pyproject.toml", ""), @("README.md", ""), @("LICENSE", ""),

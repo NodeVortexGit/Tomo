@@ -54,7 +54,7 @@ def setup_logging(data_dir: Path) -> None:
         console = logging.StreamHandler()
         console.setFormatter(fmt)
         root.addHandler(console)
-    for noisy in ("httpx", "httpcore", "chromadb", "urllib3", "PIL"):
+    for noisy in ("httpx", "httpcore", "chromadb", "urllib3", "PIL", "websockets"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -94,13 +94,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     log.info("%s", cfg.redacted())
     from .brain import Brain
+    from .phone import Link, bluetooth
+    from .remote import Remote
 
-    brain = Brain.start(cfg)
-    phone = None
-    if cfg.phone:  # the phone app's link, over Bluetooth
-        from .phone import Link
-
-        phone = Link(cfg.persona_name).start()
+    # The phone app's link: over Bluetooth (unless TOMO_PHONE=false), and
+    # over the internet once that's opened (/link on, or TOMO_REMOTE=true).
+    phone = Link(cfg.persona_name, listen=bluetooth if cfg.phone else None).start()
+    remote = Remote(phone, cfg.data_dir, cfg.tools_dir, cfg.cloudflared)
+    brain = Brain.start(cfg, remote)
+    if cfg.remote:
+        try:
+            remote.start()
+        except Exception:  # noqa: BLE001 - Tomo works without it; /link says what's wrong
+            log.exception("the internet link didn't open")
     try:
         from .body.app import App
 
@@ -109,7 +115,9 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("the window stopped with an error")
         return 1
     finally:
-        if phone is not None:
+        try:
+            remote.stop()
+        finally:
             phone.close()
     return 0
 
