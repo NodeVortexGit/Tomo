@@ -1,7 +1,10 @@
-# Tests on Linux and Windows; on Windows, also the installer,
-# Tomo-Setup-<version>.exe; and the phone app, Tomo-phone.apk (android/) —
-# both kept as build artifacts, and attached to the GitHub release when a
-# version tag (v0.2.0, …) is pushed.
+# Tests on Linux and Windows; on both, the internet link through a real
+# Cloudflare quick tunnel, with a browser; on Windows, also the installer,
+# Tomo-Setup-<version>.exe; and the phone app, Tomo-phone.apk (android/),
+# whose tests talk to a stand-in Tomo (tests/echo_tomo.py) on the runner and
+# through a real tunnel too. The installer and the APK are kept as build
+# artifacts, and attached to the GitHub release when a version tag (v0.2.0,
+# …) is pushed.
 #
 # The tests need only Tomo's own packages (the speech and camera extras stay
 # out: the tests don't use them). Tests that need a graphics card skip
@@ -37,6 +40,34 @@ jobs:
       - name: Tests
         run: uv run --no-sync pytest -q
 
+  internet-link:
+    name: The internet link through a real Cloudflare tunnel — ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Python, Tomo's packages, and Chromium for Playwright
+        run: |
+          uv venv --python 3.12
+          uv pip install -r pyproject.toml --extra dev playwright
+          uv run --no-sync playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - name: The page in Chromium; then Tomo's own cloudflared opens a quick tunnel, and a phone and a browser reach Tomo through trycloudflare.com
+        timeout-minutes: 15
+        env:
+          TOMO_LIVE_TUNNEL: "1"
+          TOMO_SCREENSHOTS: ${{ runner.temp }}
+        run: uv run --no-sync pytest -q -rs -s tests/test_remote.py tests/test_remote_page.py tests/test_remote_live.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: internet-link-${{ matrix.os }}
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
+
   ollama:
     name: The installer's scripts work — Ollama, the archive's model, Tomo's Python (Windows)
     runs-on: windows-2022
@@ -45,7 +76,7 @@ jobs:
       - name: The installer's scripts parse in Windows PowerShell 5.1
         shell: powershell
         run: |
-          foreach ($script in Get-ChildItem packaging/windows/*.ps1) {
+          foreach ($script in @(Get-ChildItem packaging/windows/*.ps1) + @(Get-Item install.ps1)) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $errors | ForEach-Object { Write-Host "$($script.Name): $_" }; throw "$($script.Name) doesn't parse" }
@@ -90,28 +121,44 @@ jobs:
           $a = $said.embeddings[0]; $b = $seen.embeddings[0]
           if ($a.Count -lt 128 -or $a.Count -ne $b.Count) { throw "unexpected vectors: $($a.Count) and $($b.Count) numbers" }
           Write-Host "$(& $ollama --version) embeds a line and a picture: $($a.Count) numbers each"
-      - name: setup.ps1 sets up Tomo's Python as the installer lays Tomo out, and every package imports
+      - name: The one-line install (install.ps1, as the README has it) lays Tomo out as the installer does, every package imports, and the uninstaller takes it away
         shell: powershell
-        timeout-minutes: 30
+        timeout-minutes: 40
+        env:
+          TOMO_REF: ${{ github.sha }}
+          TOMO_SKIP_MODELS: "1"
+          TOMO_SKIP_OLLAMA: "1" # both tested above
         run: |
-          $app = Join-Path $env:RUNNER_TEMP "Tomo"
-          New-Item -ItemType Directory -Force -Path "$app\tools" | Out-Null
-          Invoke-WebRequest https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip -OutFile uv.zip -UseBasicParsing
-          Expand-Archive uv.zip -DestinationPath "$app\tools" -Force
-          Copy-Item -Recurse tomo, scripts, assets -Destination $app
-          Copy-Item pyproject.toml, packaging/windows/setup.ps1 -Destination $app
-          Move-Item "$app\setup.ps1" "$app\tools\setup.ps1"
-          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$app\tools\setup.ps1"
-          if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed" }
+          # The script from GitHub and Tomo's code with it, both from this commit.
+          irm "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1" | iex
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Tomo"
+          $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Tomo"
+          $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomo"
           Push-Location $app
-          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech; print('All of Tomo imports; torch', torch.__version__)"
+          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone, tomo.remote; print('All of Tomo imports; torch', torch.__version__)"
           $imported = $LASTEXITCODE
           Pop-Location
           if ($imported -ne 0) { throw "Tomo's packages don't all import" }
+          if (-not (Test-Path -LiteralPath "$app\tomo\remote.html")) { throw "the internet link's page (tomo\remote.html) isn't installed" }
+          foreach ($name in "Tomo", "Set up Tomo's voice and camera", "Download Tomo's models", "Tomo settings", "Uninstall Tomo") {
+            if (-not (Test-Path -LiteralPath (Join-Path $menu "$name.lnk"))) { throw "no Start menu shortcut: $name" }
+          }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "Tomo.lnk")).TargetPath
+          if ($target -ne "$app\.venv\Scripts\pythonw.exe") { throw "the Tomo shortcut starts $target" }
+          $listed = Get-ItemProperty $entry
+          if ($listed.DisplayName -ne "Tomo" -or -not $listed.DisplayVersion) { throw "Tomo isn't in Settings -> Apps" }
+          Write-Host "Settings -> Apps: $($listed.DisplayName) $($listed.DisplayVersion)"
+          # Uninstalled as Settings -> Apps does it: everything goes but the settings.
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$app\tools\uninstall.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "uninstall.ps1 failed" }
+          $left = @(Get-ChildItem -LiteralPath $app -Force | ForEach-Object { $_.Name })
+          if (($left -join ", ") -ne ".env") { throw "left behind: $($left -join ', ')" }
+          if ((Test-Path -LiteralPath $menu) -or (Test-Path $entry)) { throw "the shortcuts or the entry in Settings -> Apps stayed" }
+          Write-Host "Installed with one line, everything imports, and uninstalled."
 
   installer:
     name: Windows installer
-    needs: [test, ollama]
+    needs: [test, ollama] # not internet-link: a release shouldn't wait on Cloudflare giving out tunnels
     runs-on: windows-2022
     permissions:
       contents: write # to attach the installer to a release
@@ -159,10 +206,33 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: A stand-in Tomo for the app's internet-link tests (tests/echo_tomo.py)
+        run: |
+          python -m pip install --quiet "websockets>=15" "cryptography>=42"
+          python tests/echo_tomo.py 8765 > "$RUNNER_TEMP/echo-tomo.log" 2>&1 &
+          for i in $(seq 30); do
+            grep -q "echo Tomo on" "$RUNNER_TEMP/echo-tomo.log" && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/echo-tomo.log"
+          exit 1
 
       - name: The app's tests, and the APK
         working-directory: android
-        run: ./gradlew --console=plain testDebugUnitTest assembleRelease
+        env:
+          TOMO_ECHO: ws://127.0.0.1:8765/link
+        run: |
+          ./gradlew --console=plain testDebugUnitTest assembleRelease
+          # the stand-in Tomo's tests ran, and weren't skipped
+          grep -q 'tests="3" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
+
+      - name: What the stand-in Tomo was asked
+        if: always()
+        run: cat "$RUNNER_TEMP/echo-tomo.log" || true
 
       - name: Name the APK
         run: cp android/app/build/outputs/apk/release/app-release.apk Tomo-phone.apk
@@ -178,3 +248,52 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Tomo-phone.apk
+
+  android-tunnel:
+    # Not needed by a release: Cloudflare may give out no tunnel for a while.
+    name: Phone app through a real Cloudflare tunnel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: A stand-in Tomo, through a Cloudflare quick tunnel (tests/echo_tomo.py --tunnel)
+        id: echo
+        run: |
+          python -m pip install --quiet "websockets>=15" "cryptography>=42" httpx
+          python tests/echo_tomo.py 8765 --tunnel > "$RUNNER_TEMP/echo-tomo.log" 2>&1 &
+          # Tomo's code tries again while Cloudflare refuses (5 s, 15 s, 30 s, …)
+          for i in $(seq 300); do
+            address=$(grep -o -m 1 "wss://[a-z0-9-]*\.trycloudflare\.com/link" "$RUNNER_TEMP/echo-tomo.log" || true)
+            if [ -n "$address" ]; then
+              echo "address=$address" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/echo-tomo.log"
+          if grep -q "too many requests" "$RUNNER_TEMP/echo-tomo.log"; then
+            echo "::warning::Cloudflare gave out no quick tunnel to this runner in 5 minutes (too many requests): the app's tests through it didn't run"
+            exit 0
+          fi
+          exit 1
+
+      - name: The app's internet-link tests, through Cloudflare
+        if: steps.echo.outputs.address != ''
+        working-directory: android
+        env:
+          TOMO_ECHO: ${{ steps.echo.outputs.address }}
+        run: |
+          ./gradlew --console=plain testDebugUnitTest --tests dev.tomo.phone.EchoTomoTest
+          grep -q 'tests="3" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
+
+      - name: What the stand-in Tomo was asked
+        if: always()
+        run: cat "$RUNNER_TEMP/echo-tomo.log" || true

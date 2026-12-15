@@ -96,7 +96,7 @@ def link():
 
 def connect(link) -> Client:
     client = Client(link.address)
-    for kind in ("hello", "transcript", "thinking", "hidden"):
+    for kind in ("hello", "remote", "transcript", "thinking", "hidden"):
         client.next(kind)
     return client
 
@@ -116,6 +116,7 @@ def test_a_phone_is_shown_the_chat_as_it_is(link):
     client = Client(link.address)
     hello = client.next("hello")
     assert (hello["app"], hello["version"], hello["name"]) == ("tomo", phone.VERSION, "Tomo")
+    assert client.next("remote")["link"] is None  # the internet link isn't open
     lines = client.next("transcript")["lines"]
     assert [(line["role"], line["text"], line["at"], line["pictures"]) for line in lines] == [
         ("user", "I have cheese", 1, []), ("assistant", "Nice", 2, []), ("user", "Do I have cheese?", 3, [])]

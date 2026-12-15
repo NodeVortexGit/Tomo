@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#141c22">
+<title>Tomo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2378e6f0'/%3E%3Ccircle cx='11' cy='14' r='2.4' fill='%23141c22'/%3E%3Ccircle cx='21' cy='14' r='2.4' fill='%23141c22'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: dark;
+  --background: #141c22; --panel: #1c272e; --field: #22313b;
+  --user: #4682b4; --tomo: #26424a; --system: #3c3c3c; --system-text: #d2d2d2;
+  --name: #787878; --note: #9a9a9a; --accent: #78e6f0; --amber: #f0c878; --danger: #ff8278;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--background); color: #fff;
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: flex; justify-content: center;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+#app {
+  width: 100%; max-width: 760px; height: 100%; display: flex; flex-direction: column;
+  padding: max(8px, env(safe-area-inset-top)) 16px max(8px, env(safe-area-inset-bottom));
+}
+header { display: flex; align-items: center; gap: 8px; padding: 4px 0 10px; }
+header .who { flex: 1; min-width: 0; }
+#name { font-size: 20px; font-weight: 600; }
+.status { display: flex; align-items: center; gap: 6px; color: var(--note); font-size: 12px; }
+#dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
+#status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu { position: relative; }
+.icon { background: none; border: 0; width: 40px; height: 40px; border-radius: 20px; font-size: 22px; line-height: 1; }
+.icon:hover, .icon:focus-visible { background: var(--panel); }
+#menu {
+  position: absolute; right: 0; top: 44px; z-index: 5; min-width: 200px; padding: 6px 0;
+  background: var(--panel); border-radius: 12px; box-shadow: 0 8px 24px #0008; display: none;
+}
+#menu.open { display: block; }
+#menu button, #menu a {
+  display: block; width: 100%; text-align: left; padding: 10px 16px; background: none; border: 0;
+  color: #fff; text-decoration: none;
+}
+#menu button:disabled { color: var(--name); cursor: default; }
+#menu button:not(:disabled):hover, #menu a:hover { background: var(--field); }
+#stage {
+  --aspect: 1.7778; position: relative; align-self: center; flex: none; aspect-ratio: var(--aspect);
+  width: min(100%, calc(42vh * var(--aspect))); width: min(100%, calc(42dvh * var(--aspect)));
+  border-radius: 16px; overflow: hidden;
+  background: linear-gradient(#1a2630, #223541); touch-action: manipulation; user-select: none;
+}
+#stage.live { cursor: pointer; }
+#stage::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #78e6f055; }
+#tomo { position: absolute; left: 0; top: 0; display: none; pointer-events: none; transition: transform 120ms linear; }
+#stage-note {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 16px; color: var(--note);
+}
+.ring {
+  position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; border: 2px solid var(--accent);
+  border-radius: 50%; pointer-events: none; animation: ring 600ms ease-out forwards;
+}
+@keyframes ring { from { transform: scale(0.25); opacity: 0.8; } to { transform: scale(1); opacity: 0; } }
+#chat { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 0; display: flex; flex-direction: column; gap: 10px; }
+#chat .empty { margin: auto; text-align: center; color: var(--note); }
+.line { display: flex; flex-direction: column; max-width: 82%; }
+.line.user { align-self: flex-end; align-items: flex-end; }
+.line.assistant { align-self: flex-start; align-items: flex-start; }
+.line.system { align-self: center; align-items: center; }
+.bubble { padding: 7px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.user .bubble { background: var(--user); }
+.assistant .bubble { background: var(--tomo); }
+.system .bubble { background: var(--system); color: var(--system-text); font-size: 14px; }
+.when { color: var(--name); font-size: 11px; margin-top: 2px; }
+.pictures { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.pictures .thumb {
+  width: 150px; height: 150px; border-radius: 10px; background: var(--field); border: 0; padding: 0;
+  overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--name);
+}
+.pictures img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.typing::after { content: "…"; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0.3; } }
+#picked { display: flex; gap: 6px; flex-wrap: wrap; }
+#picked:empty { display: none; }
+#picked .chip { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: var(--field); }
+#picked .chip img { width: 100%; height: 100%; object-fit: cover; }
+#picked .chip button {
+  position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; border-radius: 10px; border: 0;
+  background: #000a; font-size: 12px; line-height: 20px; padding: 0;
+}
+form { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+.row { display: flex; align-items: flex-end; gap: 6px; }
+#text {
+  flex: 1; resize: none; max-height: 140px; min-height: 44px; padding: 11px 14px; border-radius: 22px; border: 0;
+  background: var(--field); color: #fff; font: inherit; outline: none;
+}
+#text:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+#send { background: var(--accent); color: var(--background); border: 0; }
+#send:disabled, #add:disabled { opacity: 0.4; cursor: default; }
+#add { background: var(--panel); border: 0; }
+#notice {
+  display: none; margin: 10px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--panel); color: var(--system-text);
+}
+#notice.shown { display: block; }
+#notice button { margin-top: 10px; padding: 8px 16px; border-radius: 18px; border: 0; background: var(--accent); color: var(--background); }
+#viewer { position: fixed; inset: 0; z-index: 10; background: #000e; display: none; align-items: center; justify-content: center; }
+#viewer.open { display: flex; }
+#viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="who">
+      <div id="name">Tomo</div>
+      <div class="status"><span id="dot"></span><span id="status">Connecting…</span></div>
+    </div>
+    <div class="menu">
+      <button class="icon" id="more" type="button" aria-label="More" aria-haspopup="true">⋮</button>
+      <div id="menu" role="menu">
+        <button type="button" id="new-chat" role="menuitem">New chat</button>
+        <button type="button" id="hide" role="menuitem">Hide at the side</button>
+        <a id="in-app" class="hidden" role="menuitem">Open in Tomo's app</a>
+      </div>
+    </div>
+  </header>
+  <div id="stage"><img id="tomo" alt="Tomo"><div id="stage-note">Connecting…</div></div>
+  <div id="notice" role="status"><span id="notice-text"></span><br><button type="button" id="notice-button" class="hidden"></button></div>
+  <div id="chat" aria-live="polite"></div>
+  <form id="input" autocomplete="off">
+    <div id="picked"></div>
+    <div class="row">
+      <button class="icon" id="add" type="button" aria-label="Add pictures" disabled>+</button>
+      <input id="files" type="file" accept="image/*" multiple class="hidden">
+      <textarea id="text" rows="1" placeholder="Say something…" aria-label="Message" disabled></textarea>
+      <button class="icon" id="send" type="submit" aria-label="Send" disabled>➤</button>
+    </div>
+  </form>
+</div>
+<div id="viewer"><img alt=""></div>
+<script>
+"use strict";
+// Tomo in a browser: the same link as Tomo's phone app (tomo/phone.py's
+// messages), through the internet link (tomo/remote.py), sealed end to end
+// with the key after "#k=" in this page's address, which never leaves it.
+const VERSION = 1, CHUNK = 64 * 1024, MAX_PICTURES = 4, SEND_EDGE = 1600, MAX_LINES = 400;
+const PING_MS = 15000, SILENT_MS = 40000, WRONG_KEY = 4401;
+const $ = (id) => document.getElementById(id);
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+
+const state = {
+  name: "Tomo", computer: "", lines: [], draft: "", thinking: false, hidden: false,
+  where: null, connected: false, stopped: false, failures: 0, picked: [],
+};
+const pictures = new Map(); // id → data: URL, null (gone), or "" (asked for)
+
+// ---- the key and the seal (as tomo/remote.py) ----
+
+function keyFromAddress() {
+  const fields = new URLSearchParams(location.hash.slice(1));
+  const text = (fields.get("k") || "").replace(/-/g, "+").replace(/_/g, "/");
+  try {
+    const raw = Uint8Array.from(atob(text + "=".repeat((4 - text.length % 4) % 4)), (c) => c.charCodeAt(0));
+    return raw.length === 32 ? raw : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function counted(n) {
+  const nonce = new Uint8Array(12);
+  new DataView(nonce.buffer).setBigUint64(4, BigInt(n));
+  return nonce;
+}
+
+async function sessionKeys(key, clientNonce, serverNonce) {
+  const salt = new Uint8Array(32);
+  salt.set(clientNonce, 0);
+  salt.set(serverNonce, 16);
+  const base = await crypto.subtle.importKey("raw", key, "HKDF", false, ["deriveBits"]);
+  const both = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("tomo link 1") }, base, 512));
+  const aes = (raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return [await aes(both.slice(0, 32)), await aes(both.slice(32))];
+}
+
+class Sealer {
+  constructor(key) { this.key = key; this.count = 0; }
+  async seal(message) {
+    const frames = [];
+    for (let start = 0; start < Math.max(message.length, 1); start += CHUNK) {
+      const piece = message.subarray(start, start + CHUNK);
+      const plain = new Uint8Array(piece.length + 1);
+      plain[0] = start + CHUNK < message.length ? 1 : 0;
+      plain.set(piece, 1);
+      frames.push(await crypto.subtle.encrypt({ name: "AES-GCM", iv: counted(this.count++) }, this.key, plain));
+    }
+    return frames;
+  }
+}
+
+class Opener {
+  constructor(key) { this.key = key; this.count = 0; this.parts = []; }
+  async open(frame) { // the message this ends, or null; throws if it doesn't open
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: counted(this.count++) }, this.key, frame));
+    if (!plain.length || plain[0] > 1) throw new Error("not a piece of a message");
+    this.parts.push(plain.subarray(1));
+    if (plain[0]) return null;
+    const size = this.parts.reduce((n, p) => n + p.length, 0), message = new Uint8Array(size);
+    let at = 0;
+    for (const p of this.parts) { message.set(p, at); at += p.length; }
+    this.parts = [];
+    return message;
+  }
+}
+
+// ---- the link ----
+
+let link = null;
+
+class Link {
+  constructor(key) {
+    this.key = key;
+    this.sealer = this.opener = null;
+    this.sending = Promise.resolve();
+    this.reading = Promise.resolve();
+    this.heard = Date.now();
+    this.ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/link");
+    this.ws.binaryType = "arraybuffer";
+    this.ws.onopen = () => {
+      this.nonce = crypto.getRandomValues(new Uint8Array(16));
+      this.ws.send(this.nonce);
+    };
+    this.ws.onmessage = (event) => {
+      this.heard = Date.now();
+      this.reading = this.reading.then(() => this.receive(event.data)).catch((e) => {
+        console.warn("Tomo: a message that doesn't open", e);
+        this.ws.close();
+      });
+    };
+    this.ws.onclose = (event) => this.closed(event.code);
+    this.timer = setInterval(() => {
+      if (Date.now() - this.heard > SILENT_MS) this.ws.close();
+      else if (this.sealer) this.send({ type: "ping" });
+    }, PING_MS);
+  }
+
+  async receive(data) {
+    if (!(data instanceof ArrayBuffer)) throw new Error("a text message");
+    if (!this.opener) { // the server's nonce: the keys, then our hello
+      const [toServer, toClient] = await sessionKeys(this.key, this.nonce, new Uint8Array(data));
+      this.sealer = new Sealer(toServer);
+      this.opener = new Opener(toClient);
+      this.send({ type: "hello", device: deviceName(), version: VERSION });
+      return;
+    }
+    const message = await this.opener.open(data);
+    if (message !== null) handle(JSON.parse(decoder.decode(message)));
+  }
+
+  send(message) {
+    if (!this.sealer) return;
+    const bytes = encoder.encode(JSON.stringify(message));
+    this.sending = this.sending.then(async () => {
+      for (const frame of await this.sealer.seal(bytes)) {
+        if (this.ws.readyState === WebSocket.OPEN) this.ws.send(frame);
+      }
+    });
+  }
+
+  close() { clearInterval(this.timer); this.ws.onclose = null; this.ws.close(); }
+
+  closed(code) {
+    clearInterval(this.timer);
+    if (link !== this) return;
+    link = null;
+    const was = state.connected;
+    state.connected = false;
+    if (code === WRONG_KEY) return stop("This link doesn't work any more: Tomo has a new one. Type /link in Tomo's chat on the computer to see it.");
+    if (state.stopped) return render();
+    state.failures = was ? 0 : state.failures + 1;
+    render();
+    setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(state.failures, 5)));
+  }
+}
+
+function deviceName() {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "a browser";
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} on ${os}` : browser;
+}
+
+function connect() {
+  if (link || state.stopped) return;
+  const key = keyFromAddress();
+  if (!key) return stop("This page needs Tomo's whole link, with the part after # in it. Type /link in Tomo's chat on the computer to see it.");
+  if (!window.crypto || !crypto.subtle) return stop("This browser can't open Tomo's link (no Web Crypto here).");
+  link = new Link(key);
+}
+
+function stop(words, button, action) {
+  state.stopped = true;
+  state.connected = false;
+  if (link) { link.close(); link = null; }
+  $("notice-text").textContent = words;
+  const b = $("notice-button");
+  b.classList.toggle("hidden", !button);
+  b.textContent = button || "";
+  b.onclick = action || null;
+  $("notice").classList.add("shown");
+  render();
+}
+
+function carryOn() {
+  state.stopped = false;
+  state.failures = 0;
+  $("notice").classList.remove("shown");
+  connect();
+  render();
+}
+
+// ---- what Tomo says ----
+
+function handle(m) {
+  switch (m.type) {
+    case "hello":
+      state.name = m.name || "Tomo";
+      state.computer = m.computer || "";
+      state.connected = true;
+      state.failures = 0;
+      for (const [id, got] of pictures) if (got === "") pictures.delete(id); // asked on an earlier link
+      break;
+    case "transcript": state.lines = (m.lines || []).slice(-MAX_LINES); state.draft = ""; break;
+    case "line":
+      state.lines.push(m);
+      if (state.lines.length > MAX_LINES) state.lines.shift();
+      if (m.role === "assistant") state.draft = "";
+      break;
+    case "draft": state.draft = m.text || ""; break;
+    case "thinking": state.thinking = !!m.on; break;
+    case "hidden": state.hidden = !!m.on; break;
+    case "where": state.where = m; return place();
+    case "look": $("tomo").src = "data:image/webp;base64," + m.image; return place();
+    case "picture":
+      pictures.set(m.id, m.image ? "data:image/jpeg;base64," + m.image : null);
+      for (const img of document.querySelectorAll(`[data-picture="${CSS.escape(m.id)}"]`)) showPicture(img.parentElement, m.id);
+      return;
+    case "bye":
+      if (m.reason === "elsewhere") return stop(`${state.name} is open on another device now.`, "Use here", carryOn);
+      if (m.reason === "closed") return stop(`${state.name}'s internet link was closed or made anew on the computer. Type /link there to see the link.`);
+      break; // Tomo is closing: look for it again
+    default: return; // pong, and anything newer than this page
+  }
+  render();
+}
+
+// ---- the screen ----
+
+function render() {
+  const live = state.connected && !state.stopped;
+  $("name").textContent = state.name;
+  document.title = state.name;
+  const where = state.computer ? ` on ${state.computer}` : "";
+  $("dot").style.background = live ? "var(--accent)" : state.stopped ? "var(--danger)" : "var(--amber)";
+  $("status").textContent = live ? `Connected${where}, over the internet`
+    : state.stopped ? "Not connected"
+    : state.failures ? "Can't reach Tomo — trying again…" : "Connecting…";
+  $("stage").classList.toggle("live", live);
+  $("stage-note").textContent = live ? ""
+    : state.stopped ? "" : state.failures ? `Can't reach ${state.name}. Is it running on the computer, with its internet link open? Trying again…`
+    : `Connecting to ${state.name}…`;
+  $("tomo").style.display = live && state.where && $("tomo").src ? "block" : "none";
+  for (const id of ["text", "add"]) $(id).disabled = !live;
+  $("send").disabled = !live || (!$("text").value.trim() && !state.picked.length);
+  $("new-chat").disabled = $("hide").disabled = !live;
+  $("hide").textContent = state.hidden ? "Come out" : "Hide at the side";
+  renderChat();
+}
+
+function place() {
+  const w = state.where, img = $("tomo"), stage = $("stage");
+  if (!w) return;
+  const aspect = Math.min(3.5, Math.max(0.75, w.aspect || 16 / 9));
+  stage.style.setProperty("--aspect", String(aspect)); // and so its height: at most about 2/5 of the screen's
+  const width = stage.clientWidth, height = stage.clientHeight, side = w.size * height;
+  img.style.width = img.style.height = `${side}px`;
+  img.style.transform = `translate(${w.x * width - side / 2}px, ${w.y * height - side / 2}px)`;
+  img.style.display = state.connected && !state.stopped && img.src ? "block" : "none";
+}
+
+let shownLines = "", shownDraft = null, draftLine = null;
+
+function renderChat() { // the lines again only when they've changed; the reply being written on its own
+  const chat = $("chat");
+  const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+  const last = state.lines.at(-1);
+  const key = JSON.stringify([state.lines.length, last?.at, last?.text, state.connected, state.name]);
+  const writing = state.draft || state.thinking ? state.draft : null;
+  if (key !== shownLines) {
+    shownLines = key;
+    shownDraft = draftLine = null;
+    chat.replaceChildren();
+    if (!state.lines.length && writing === null && state.connected) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = `A new chat. What ${state.name} knows about you carries over.`;
+      chat.append(empty);
+    }
+    for (const line of state.lines) chat.append(bubble(line.role, line.text, line.pictures || [], line.at));
+  } else if (writing === shownDraft) {
+    return;
+  }
+  shownDraft = writing;
+  if (draftLine) { draftLine.remove(); draftLine = null; }
+  if (writing !== null) {
+    chat.querySelector(".empty")?.remove();
+    draftLine = bubble("assistant", writing, [], 0, true);
+    chat.append(draftLine);
+  }
+  if (atBottom || chat.dataset.first !== "no") { chat.scrollTop = chat.scrollHeight; chat.dataset.first = "no"; }
+}
+
+function bubble(role, text, ids, at, typing) {
+  const line = document.createElement("div");
+  line.className = `line ${["user", "assistant"].includes(role) ? role : "system"}`;
+  if (ids.length) {
+    const row = document.createElement("div");
+    row.className = "pictures";
+    for (const id of ids) {
+      const box = document.createElement("button");
+      box.type = "button";
+      box.className = "thumb";
+      box.setAttribute("aria-label", "A picture");
+      row.append(box);
+      showPicture(box, id);
+    }
+    line.append(row);
+  }
+  if (text || typing) {
+    const words = document.createElement("div");
+    words.className = "bubble" + (typing && !text ? " typing" : "");
+    words.textContent = text;
+    line.append(words);
+  }
+  if (at) {
+    const when = document.createElement("div");
+    when.className = "when";
+    when.textContent = new Date(at).toLocaleString([], { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+    line.append(when);
+  }
+  return line;
+}
+
+function showPicture(box, id) {
+  const got = pictures.get(id);
+  box.replaceChildren();
+  if (got) {
+    const img = document.createElement("img");
+    img.src = got;
+    img.alt = "";
+    img.dataset.picture = id;
+    box.append(img);
+    box.onclick = () => { $("viewer").querySelector("img").src = got; $("viewer").classList.add("open"); };
+  } else {
+    const mark = document.createElement("span");
+    mark.dataset.picture = id;
+    mark.textContent = got === null ? "gone" : "…";
+    box.append(mark);
+    if (got === undefined && link && link.sealer) { pictures.set(id, ""); link.send({ type: "picture", id }); }
+  }
+}
+
+// ---- what the user does ----
+
+$("stage").addEventListener("click", (event) => {
+  if (!state.connected || state.stopped || !link) return;
+  const box = $("stage").getBoundingClientRect(), x = (event.clientX - box.left) / box.width;
+  link.send({ type: "walk", x: Math.min(1, Math.max(0, x)) });
+  const ring = document.createElement("div");
+  ring.className = "ring";
+  ring.style.left = `${event.clientX - box.left}px`;
+  ring.style.top = `${event.clientY - box.top}px`;
+  $("stage").append(ring);
+  setTimeout(() => ring.remove(), 650);
+});
+
+$("more").addEventListener("click", (event) => { event.stopPropagation(); $("menu").classList.toggle("open"); });
+document.addEventListener("click", () => $("menu").classList.remove("open"));
+$("new-chat").addEventListener("click", () => link && link.send({ type: "new_chat" }));
+$("hide").addEventListener("click", () => link && link.send({ type: "hide", on: !state.hidden }));
+$("viewer").addEventListener("click", () => $("viewer").classList.remove("open"));
+
+if (/Android/.test(navigator.userAgent)) { // the app, with this link
+  const app = $("in-app");
+  app.href = `intent://link?l=${encodeURIComponent(location.href)}#Intent;scheme=tomo;package=dev.tomo.phone;` +
+    `S.browser_fallback_url=${encodeURIComponent("https://github.com/NodeVortexGit/Tomo/releases")};end`;
+  app.classList.remove("hidden");
+}
+
+$("text").addEventListener("input", () => {
+  const text = $("text");
+  text.style.height = "auto";
+  text.style.height = `${Math.min(140, text.scrollHeight)}px`;
+  render();
+});
+$("text").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); $("input").requestSubmit(); }
+});
+$("add").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", () => {
+  for (const file of $("files").files) {
+    if (state.picked.length >= MAX_PICTURES) break;
+    if (file.type.startsWith("image/")) state.picked.push(file);
+  }
+  $("files").value = "";
+  showPicked();
+});
+
+function showPicked() {
+  const row = $("picked");
+  row.replaceChildren();
+  state.picked.forEach((file, i) => {
+    const chip = document.createElement("div"), img = document.createElement("img"), remove = document.createElement("button");
+    chip.className = "chip";
+    img.src = URL.createObjectURL(file);
+    img.onload = () => URL.revokeObjectURL(img.src);
+    remove.type = "button";
+    remove.textContent = "✕";
+    remove.setAttribute("aria-label", "Leave this picture out");
+    remove.onclick = () => { state.picked.splice(i, 1); showPicked(); };
+    chip.append(img, remove);
+    row.append(chip);
+  });
+  render();
+}
+
+$("input").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("text").value.trim(), files = state.picked;
+  if (!link || !link.sealer || (!text && !files.length)) return;
+  $("text").value = "";
+  $("text").style.height = "auto";
+  state.picked = [];
+  showPicked();
+  const encoded = (await Promise.all(files.map(jpeg))).filter(Boolean);
+  if (link && (text || encoded.length)) link.send({ type: "say", text, pictures: encoded });
+});
+
+async function jpeg(file) { // at most SEND_EDGE px, on white, as base64 (as the phone app sends them)
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, SEND_EDGE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.85);
+    return url.slice(url.indexOf(",") + 1);
+  } catch (e) {
+    console.warn("Tomo: a picture that can't be read", e);
+    return null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !link && !state.stopped) connect(); });
+window.addEventListener("resize", place);
+window.addEventListener("hashchange", () => { if (link) link.close(); link = null; carryOn(); });
+render();
+connect();
+</script>
+</body>
+</html>

@@ -8,8 +8,8 @@ import java.util.UUID
 
 /**
  * Tomo's protocol, as tomo/phone.py on the computer has it: a line of JSON
- * at a time, both ways, over Bluetooth (RFCOMM, the service with
- * [SERVICE_UUID]).
+ * at a time, both ways — over Bluetooth (RFCOMM, the service with
+ * [SERVICE_UUID]), or the internet link ([InternetConnection]).
  */
 object Protocol {
     const val VERSION = 1
@@ -62,8 +62,9 @@ object Protocol {
             )
             "look" -> bytes(o, "image")?.let { Incoming.Look(it) }
             "picture" -> Incoming.Picture(o.optString("id"), bytes(o, "image"))
+            "remote" -> Incoming.Remote(if (o.isNull("link")) null else o.optString("link").ifBlank { null })
             "pong" -> Incoming.Pong
-            "bye" -> Incoming.Bye
+            "bye" -> Incoming.Bye(o.optString("reason").ifBlank { null })
             else -> null
         }
     }
@@ -117,6 +118,20 @@ sealed interface Incoming {
 
     /** A picture in the chat (JPEG; null: it's gone). */
     class Picture(val id: String, val image: ByteArray?) : Incoming
+
+    /** Tomo's internet link, to reach it away from the computer (null: it's closed) — over Bluetooth only. */
+    data class Remote(val link: String?) : Incoming
     data object Pong : Incoming
-    data object Bye : Incoming
+
+    /**
+     * The link ends. [reason]: [ELSEWHERE], another phone or browser took
+     * over; [CLOSED], the internet link was closed or made anew on the
+     * computer; null, Tomo is closing.
+     */
+    data class Bye(val reason: String?) : Incoming {
+        companion object {
+            const val ELSEWHERE = "elsewhere"
+            const val CLOSED = "closed"
+        }
+    }
 }

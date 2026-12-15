@@ -1,6 +1,7 @@
 package dev.tomo.phone
 
 import android.bluetooth.BluetoothSocket
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -10,12 +11,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** One connection to Tomo on the computer: a line of JSON at a time, both ways (see [Protocol]). */
-class Connection(private val socket: BluetoothSocket) {
-    private val outgoing = Channel<String>(Channel.UNLIMITED)
+/** How the phone reaches Tomo: over Bluetooth, near the computer; or, from anywhere, the internet link. */
+enum class Via { BLUETOOTH, INTERNET }
+
+/**
+ * One connection to Tomo on the computer: a line of JSON at a time, both
+ * ways (see [Protocol]) — over Bluetooth ([BluetoothConnection]) or the
+ * internet link ([InternetConnection]), the same messages.
+ */
+abstract class Connection(val via: Via) {
+    protected val outgoing = Channel<String>(Channel.UNLIMITED)
 
     @Volatile
-    private var heard = System.currentTimeMillis()
+    protected var heard = System.currentTimeMillis()
 
     fun send(line: String) {
         outgoing.trySend(line)
@@ -26,7 +34,37 @@ class Connection(private val socket: BluetoothSocket) {
      * returns, or throws an IOException). Quiet for too long, it's taken
      * for gone.
      */
-    suspend fun run(onMessage: suspend (Incoming) -> Unit) = coroutineScope {
+    abstract suspend fun run(onMessage: suspend (Incoming) -> Unit)
+
+    abstract fun close()
+
+    /** A ping now and then; nothing heard for SILENT_MS, the link is closed. */
+    protected fun CoroutineScope.keepAlive() = launch {
+        while (isActive) {
+            delay(PING_MS)
+            if (System.currentTimeMillis() - heard > SILENT_MS) {
+                close()
+                break
+            }
+            send(Protocol.ping())
+        }
+    }
+
+    protected suspend fun pass(line: String, onMessage: suspend (Incoming) -> Unit) {
+        heard = System.currentTimeMillis()
+        val message = withContext(Dispatchers.Default) { Protocol.parse(line) } ?: return
+        onMessage(message)
+    }
+
+    companion object {
+        const val PING_MS = 15_000L
+        const val SILENT_MS = 40_000L
+    }
+}
+
+/** Tomo over Bluetooth: RFCOMM, a line of JSON and "\n" at a time. */
+class BluetoothConnection(private val socket: BluetoothSocket) : Connection(Via.BLUETOOTH) {
+    override suspend fun run(onMessage: suspend (Incoming) -> Unit) = coroutineScope {
         val output = socket.outputStream
         val writer = launch(Dispatchers.IO) {
             try {
@@ -38,42 +76,26 @@ class Connection(private val socket: BluetoothSocket) {
                 close() // the reading stops too
             }
         }
-        val watchdog = launch {
-            while (isActive) {
-                delay(PING_MS)
-                if (System.currentTimeMillis() - heard > SILENT_MS) {
-                    close()
-                    break
-                }
-                send(Protocol.ping())
-            }
-        }
+        val pinging = keepAlive()
         try {
             val reader = socket.inputStream.bufferedReader(Charsets.UTF_8)
             while (isActive) {
                 val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
-                heard = System.currentTimeMillis()
-                val message = withContext(Dispatchers.Default) { Protocol.parse(line) } ?: continue
-                onMessage(message)
+                pass(line, onMessage)
             }
         } finally {
             writer.cancel()
-            watchdog.cancel()
+            pinging.cancel()
             outgoing.close()
             close()
         }
     }
 
-    fun close() {
+    override fun close() {
         try {
             socket.close()
         } catch (e: IOException) {
             // closed already
         }
-    }
-
-    private companion object {
-        const val PING_MS = 15_000L
-        const val SILENT_MS = 40_000L
     }
 }

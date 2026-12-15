@@ -95,8 +95,9 @@ class BrainHandle:
 
 class Brain:
     @staticmethod
-    def start(cfg: Config) -> BrainHandle:
-        """Start the brain on its own thread. Returns at once."""
+    def start(cfg: Config, remote=None) -> BrainHandle:
+        """Start the brain on its own thread. Returns at once. ``remote``:
+        Tomo's internet link (remote.py), for the /link command."""
         loop = asyncio.new_event_loop()
         to_brain: asyncio.Queue = asyncio.Queue()
         from_brain: queue.SimpleQueue = queue.SimpleQueue()
@@ -105,7 +106,7 @@ class Brain:
         def main() -> None:
             asyncio.set_event_loop(loop)
             try:
-                loop.run_until_complete(run_loop(cfg, to_brain, from_brain.put, body, control_allowed))
+                loop.run_until_complete(run_loop(cfg, to_brain, from_brain.put, body, control_allowed, remote))
             except Exception:  # noqa: BLE001
                 log.exception("the brain stopped with an error")
 
@@ -116,7 +117,7 @@ class Brain:
 
 
 async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None = None,
-                   control_allowed: threading.Event | None = None) -> None:
+                   control_allowed: threading.Event | None = None, remote=None) -> None:
     log.info("brain starting: %s", cfg.redacted())
     db = await asyncio.to_thread(Store, cfg.chroma_dir, cfg.embeddings)
     await asyncio.to_thread(db.migrate_from_sqlite, cfg.legacy_sqlite)
@@ -186,14 +187,15 @@ async def run_loop(cfg: Config, inbox: asyncio.Queue, ui, body: BodyState | None
         else:
             beep()
 
-    slash = Slash(db, ui, ring, lambda: speaks_bulgarian[0])
+    slash = Slash(db, ui, ring, lambda: speaks_bulgarian[0], remote, cfg.data_dir / "remote")
 
     while True:
         message = await inbox.get()
         if isinstance(message, UserMessage) and is_command(message.text):
             # Shown, not kept: a command and its answer aren't the conversation.
             ui(Chat(ChatLine(Role.USER, message.text.strip())))
-            ui(Chat(ChatLine(Role.SYSTEM, slash.run(message.text))))
+            answer = slash.run(message.text)
+            ui(Chat(answer if isinstance(answer, ChatLine) else ChatLine(Role.SYSTEM, answer)))
         elif isinstance(message, UserMessage):
             if message.text.strip():
                 speaks_bulgarian[0] = Language.of(message.text) == Language.BULGARIAN

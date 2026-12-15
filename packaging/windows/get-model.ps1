@@ -128,6 +128,9 @@ catch {
     Write-Host "This step didn't finish: $_" -ForegroundColor Yellow
     Write-Host "Check the internet connection and the free disk space (about 13 GB), then try again:"
     Write-Host "Start menu -> Tomo -> Download Tomo's models."
-    if ([Environment]::UserInteractive -and -not $NoModels) { Read-Host "Press Enter to close" }
+    # Keeps the window open to read this, when someone can press Enter (not with -NonInteractive, as install.ps1 runs it).
+    if ([Environment]::UserInteractive -and -not $NoModels -and -not ([Environment]::GetCommandLineArgs() -match '^[-/]noni')) {
+        Read-Host "Press Enter to close"
+    }
     exit 1
 }

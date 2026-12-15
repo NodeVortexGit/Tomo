@@ -14,6 +14,10 @@ dependencies = [
     "spylls>=0.1.7",         # the Bulgarian dictionary that proofreading checks words against (grammar.py)
     "pillow>=10",            # textures, screenshots
     "jeepney>=0.8; sys_platform == 'linux'",  # the phone app's link on Linux: Bluetooth through BlueZ (phone.py)
+    # The internet link (remote.py): its web server, its encryption, the QR code of the link
+    "websockets>=15",        # 15: pings to keep a quiet link open, in its threaded server
+    "cryptography>=42",
+    "segno>=1.6",
     # The body
     "glfw>=2.7",             # the window
     "moderngl>=5.10",        # OpenGL drawing
@@ -51,6 +55,7 @@ tomo-desktop = "tomo.__main__:main"
 packages = ["tomo", "tomo.body"]
 
 [tool.setuptools.package-data]
+"tomo" = ["*.html"]
 "tomo.body" = ["*.glsl"]
 
 [build-system]
@@ -59,3 +64,5 @@ build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# An exception in one of Tomo's threads fails the test, not just a warning.
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]

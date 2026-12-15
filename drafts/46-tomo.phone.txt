@@ -1,11 +1,13 @@
 МОДУЛ: tomo/phone.py
 ЧАСТ: Тяло (кодът е в tomo/) — връзката с телефона
-НАКРАТКО: Bluetooth връзка с приложението за Android: телефонът вижда чата
-и малката Tomo, а може да пише, да праща снимки, да я праща да ходи, да
-започва нов чат и да я скрива.
+НАКРАТКО: Връзката с приложението за Android — по Bluetooth наблизо и през
+връзката отвсякъде (48-tomo.remote) за приложението и за браузъра:
+телефонът вижда чата и малката Tomo, а може да пише, да праща снимки, да я
+праща да ходи, да започва нов чат и да я скрива.
 
 1. ЗА КАКВО СЛУЖИ
-За да се ползва Tomo от другия край на стаята. Телефонът показва чата
+За да се ползва Tomo от другия край на стаята — или, през връзката
+отвсякъде, от всяка точка на света, и от браузър. Телефонът показва чата
 така, както го показва компютърът — всеки ред със снимките му и отговора,
 докато се пише, — а отгоре умаления екран на компютъра, по който малката
 Tomo ходи така, както по работния плот: картинка, нарисувана от компютъра
@@ -19,10 +21,21 @@ Tomo ходи така, както по работния плот: картин�
   - Link(name).start() пуска нишката tomo-phone, която чака телефон чрез
     слушателя от bluetooth(name): WindowsListener в Windows, BluezListener в
     Linux. Без Bluetooth — Unavailable и нов опит след RETRY_SECS = 60 s;
-    Tomo работи и без телефон.
-  - _attach(): нов телефон поема връзката от стария. Под заключването на
-    Link той получава hello, целия чат (transcript), черновата, thinking и
-    hidden — така нищо не се разминава с това, което идва след тях.
+    Tomo работи и без телефон. Link(name, listen=None) не слуша за
+    Bluetooth (TOMO_PHONE=false): телефоните идват само отвсякъде.
+  - attach(sock, address, via): нов телефон (или браузър) поема връзката от
+    стария, а старият получава bye {reason: "elsewhere"}. via е BLUETOOTH
+    или INTERNET — откъде е дошъл. Връзката отвсякъде вика attach() с
+    Channel (сокет, който криптира — remote.py), след като той покаже
+    ключа. Под заключването на Link новият получава hello, целия чат
+    (transcript), черновата, thinking и hidden — така нищо не се разминава
+    с това, което идва след тях; телефон през Bluetooth получава и remote
+    {link}, ако връзката отвсякъде е отворена.
+  - set_remote(link): връзката отвсякъде се е сменила (None — затворена).
+    Пази се и се праща на телефона през Bluetooth (remote {link}) — така той
+    продължава отвсякъде, щом излезе от обхвата.
+  - drop(via, reason="closed"): пуска телефона, ако е дошъл по този път
+    (връзката отвсякъде се затваря или ключът ѝ е сменен), с bye {reason}.
   - За всеки телефон — две нишки: tomo-phone-in чете (Lines: по един JSON
     обект на ред; ред над LINE_LIMIT = 24 MB се пропуска), tomo-phone-out
     пише (първо опашката, после where, после look).
@@ -68,23 +81,26 @@ Bluetooth (Classic, RFCOMM, услуга с UUID-то на Tomo):
     Profile1.NewConnection с готовата връзка (файлов дескриптор).
   - TcpListener — същото по TCP, за тестовете.
 
-Затваряне: close() праща bye, чака до 0,5 s телефонът да го получи и
-затваря.
+Затваряне: close() праща bye (без причина — Tomo се затваря), чака до
+BYE_SECS = 0,5 s телефонът да го получи и затваря (say_bye).
 
 Протоколът — по един JSON обект на ред (UTF-8, \n след всеки):
   компютър → телефон: hello {app, version, name, computer}, transcript
     {lines}, line {role, text, at, pictures}, draft {text}, thinking {on},
     hidden {on}, where {x, y, size, aspect}, look {image}, picture {id,
-    image}, pong, bye
+    image}, remote {link} (само през Bluetooth), pong, bye {reason:
+    elsewhere | closed | без}
   телефон → компютър: hello {device, version}, say {text, pictures}, walk
     {x}, new_chat, hide {on}, picture {id}, ping
 Подробно — в началото на phone.py и в docs/archive.md (раздел 6.4).
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
-  Link(name, listen=None) — start(), observe(event), commands(),
-      wants_look(now), send_look(...), send_where(...), close()
-  Phone — свързаният телефон: сокет, адрес, име, опашка за писане, where,
-      look
+  Link(name, listen=…) — start(), observe(event), commands(),
+      wants_look(now), send_look(...), send_where(...), attach(sock,
+      address, via), set_remote(link), drop(via, reason), close()
+  Phone — свързаният телефон: сокет, адрес, via, име, опашка за писане,
+      where, look
+  say_bye(phone, reason); BLUETOOTH, INTERNET; BYE_SECS = 0,5
   bluetooth(name) → слушател; WindowsListener, WindowsService,
       windows_structs(), BluezListener, TcpListener; Unavailable
   picture_id(path), encode(message), Lines, encode_look(pixels, size,
@@ -99,9 +115,10 @@ Bluetooth (Classic, RFCOMM, услуга с UUID-то на Tomo):
 Използва: events (BrainToUi събитията, които превежда в съобщения),
 attachments (pasted_dir, flatten, MAX_PER_MESSAGE), Pillow (WebP, JPEG),
 socket и ctypes (Windows), jeepney (само Linux).
-Използва се от: __main__ (създава Link, ако TOMO_PHONE е включено, и го
-затваря накрая), body/app.py (всеки кадър), body/renderer.py (Framed —
-изгледът за картинката ѝ).
+Използва се от: __main__ (създава Link — със слушател за Bluetooth, ако
+TOMO_PHONE е включено — и го затваря накрая), remote.py (предава му
+връзките отвсякъде: attach, set_remote, drop), body/app.py (всеки кадър),
+body/renderer.py (Framed — изгледът за картинката ѝ).
 
 5. ТЕСТОВЕ
 tests/test_phone.py (13 теста; телефонът се свързва по TCP, със същия
@@ -114,13 +131,15 @@ tests/test_phone.py (13 теста; телефонът се свързва по 
 твърде дългите редове; разположението на структурите за WSASetService; в
 Windows — Bluetooth сокетите на Python и компютър без Bluetooth; тялото
 рисува малката Tomo на мястото ѝ (с истинския модел, OpenGL без прозорец —
-прескача се, ако няма EGL).
+прескача се, ако няма EGL). Връзката отвсякъде (attach с INTERNET,
+set_remote, drop) — в tests/test_remote.py (виж 48-tomo.remote).
 
 6. ЗА ЕКИПА
-- Протоколът е на две места: тук и в android/…/Protocol.kt. Ново
-  съобщение → и на двете места, с тест в test_phone.py и в ProtocolTest.kt.
-- Нищо от телефона не е по-доверено от чата: написаното минава през модела
-  и защитите на командите.
+- Протоколът е на три места: тук, в android/…/Protocol.kt и в
+  tomo/remote.html (страницата). Ново съобщение → и на трите места, с тест
+  в test_phone.py, в ProtocolTest.kt и в test_remote_page.py.
+- Нищо от телефона или от браузъра не е по-доверено от чата: написаното
+  минава през модела и защитите на командите.
 - Тялото не бива да чака връзката: писането е в собствена нишка и
   картинката се кодира там, а не в кадъра.
 - С истински телефон през Bluetooth връзката още не е пробвана. Ако не

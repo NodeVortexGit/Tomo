@@ -32,6 +32,10 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        // EchoTomoTest talks to a stand-in Tomo (tests/echo_tomo.py) at this address, when it's given.
+        unitTests.all { test -> System.getenv("TOMO_ECHO")?.let { test.environment("TOMO_ECHO", it) } }
+    }
 }
 
 kotlin {
@@ -50,6 +54,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0") // the internet link's WebSocket
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0") // the link's QR code, scanned
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // Android's org.json, for the JVM tests
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

@@ -7,11 +7,15 @@ model, so they're instant and do exactly what they say.
   /timer <minutes> [label]   a timer: a whole number of minutes, 1 to 15
   /timer list                the timers running
   /timer cancel [n|all]      stop one
+  /link                      Tomo's internet link, to reach Tomo from anywhere
+  /link on | off             open it (a Cloudflare quick tunnel) or close it
+  /link new                  a new link: the one handed out stops working
 
 What a command says goes in the chat as a note, which isn't kept: it's not
-part of the conversation. :func:`suggestions` is what the chat window
-offers as the user types: "/" shows the two commands, /memory and /timer;
-one of them and a space shows what it can do.
+part of the conversation (/link's note carries the link as a QR code too).
+:func:`suggestions` is what the chat window offers as the user types: "/"
+shows the three commands, /memory, /timer and /link; one of them and a
+space shows what it can do.
 """
 
 from __future__ import annotations
@@ -23,11 +27,14 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
-from .events import Chat, ChatLine, Role
+from .events import Attachment, Chat, ChatLine, Role
 from .language import Language
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .db import Store
+    from .remote import Remote, State
 
 log = logging.getLogger(__name__)
 
@@ -42,11 +49,12 @@ class Command:
     about: str
 
 
-# What "/" offers first: the two commands. Each one's own words (COMMANDS)
+# What "/" offers first: the three commands. Each one's own words (COMMANDS)
 # come once it's typed with a space after it.
 MAIN = (
     Command("/memory ", "", "Add, list or forget what Tomo knows"),
     Command("/timer ", "", "Set, list or cancel timers"),
+    Command("/link ", "", "Reach Tomo from anywhere: the phone app or a browser"),
 )
 
 COMMANDS = (
@@ -56,7 +64,13 @@ COMMANDS = (
     Command("/timer ", "<minutes> [label]", "A timer, 1 to 15 whole minutes"),
     Command("/timer list", "", "The timers running"),
     Command("/timer cancel", " [number]", "Stop a timer"),
+    Command("/link on", "", "Open Tomo's internet link, through Cloudflare"),
+    Command("/link off", "", "Close it: Tomo can't be reached from the internet"),
+    Command("/link new", "", "A new link: the one handed out stops working"),
 )
+
+LINK_USAGE = ("/link shows Tomo's internet link, /link on opens it, /link off closes it, "
+              "/link new makes a new one (the old one stops working).")
 
 
 def is_command(text: str) -> bool:
@@ -93,21 +107,29 @@ class Timer:
 class Slash:
     """Runs the commands. ``ring(words)`` is called when a timer ends, with
     what to say out loud; ``bulgarian()`` says whether the user last spoke
-    Bulgarian (the language a timer without a label speaks)."""
+    Bulgarian (the language a timer without a label speaks); ``remote`` is
+    Tomo's internet link (remote.py; None: there's none), and ``pictures``
+    the folder for its QR code."""
 
     def __init__(self, db: Store, ui: Callable, ring: Callable[[str], None],
-                 bulgarian: Callable[[], bool] = lambda: False) -> None:
+                 bulgarian: Callable[[], bool] = lambda: False, remote: Remote | None = None,
+                 pictures: Path | None = None) -> None:
         self.db, self.ui, self.ring, self.bulgarian = db, ui, ring, bulgarian
         self.timers: list[Timer] = []
         self._numbers = 0
+        self.remote, self.pictures = remote, pictures
+        self.announce = False  # the link was asked for before it was open: show it once it is
+        if remote is not None:
+            remote.watch(self.link_changed)
 
-    def run(self, text: str) -> str:
-        """What the command ``text`` tells the user, once it's done."""
+    def run(self, text: str) -> str | ChatLine:
+        """What the command ``text`` tells the user, once it's done: a note
+        (or the line that shows it, with its pictures)."""
         words = text.strip().split(maxsplit=1)
         name, rest = words[0].lower(), (words[1].strip() if len(words) > 1 else "")
-        handlers = {"/memory": self.memory, "/timer": self.timer}
+        handlers = {"/memory": self.memory, "/timer": self.timer, "/link": self.link}
         if name not in handlers:
-            return f"There's no {name} command. Try /memory or /timer."
+            return f"There's no {name} command. Try /memory, /timer or /link."
         try:
             return handlers[name](rest)
         except Exception as e:  # noqa: BLE001 - a command mustn't take the brain down
@@ -227,6 +249,66 @@ class Slash:
         for t in self.timers:
             t.task.cancel()
         self.timers.clear()
+
+    # ---- /link --------------------------------------------------------------------
+
+    def link(self, rest: str) -> str | ChatLine:
+        remote = self.remote
+        if remote is None:
+            return "Tomo has no internet link here."
+        action = rest.strip().lower()
+        if action == "on":
+            remote.start()
+        elif action == "off":
+            if not remote.on:
+                return "The internet link is closed already."
+            self.announce = False
+            remote.stop()
+            return "Closed: Tomo can't be reached from the internet now. /link on opens it again, at a new address."
+        elif action == "new":
+            if not remote.on:
+                return "The internet link is closed. /link on opens it."
+            remote.renew()
+        elif action:
+            return LINK_USAGE
+        return self.link_line(remote.state())
+
+    def link_line(self, state: State) -> str | ChatLine:
+        """The note for the internet link as it is."""
+        if not state.on:
+            return ("Tomo can't be reached from the internet now. /link on opens a temporary address through "
+                    "Cloudflare — for Tomo's phone app, or any browser, from anywhere.")
+        if state.link is None:
+            self.announce = True
+            if state.retry_in:
+                return (f"Cloudflare's tunnel isn't open: {state.problem}. Trying again in {round(state.retry_in)} s; "
+                        "the link shows here once it's open.")
+            return ("Opening Tomo's internet address through Cloudflare… the link shows here in a few seconds."
+                    + (f" (For now: {state.problem}.)" if state.problem else ""))
+        self.announce = False
+        words = (f"Tomo from anywhere: {state.link}\n"
+                 "Scan the code with your phone, or open the link in a browser: whoever has it can talk to Tomo. "
+                 "/link new makes a new one (this one stops working), /link off closes it. "
+                 "The address changes when Tomo starts again."
+                 + (f"\n(Note: {state.problem}.)" if state.problem else ""))
+        if self.pictures is None:
+            return words
+        from .remote import qr_picture
+
+        try:
+            code = qr_picture(state.link, self.pictures)
+        except Exception as e:  # noqa: BLE001 - the link still works without its picture
+            log.warning("no QR code for the link: %s", e)
+            return words
+        picture = Attachment(str(code), str(code), "Tomo's link, as a QR code")
+        return ChatLine(Role.SYSTEM, words, attachments=(picture,))
+
+    def link_changed(self, state: State) -> None:
+        """The internet link has changed (on the tunnel's thread): the link,
+        if it was asked for and has opened now."""
+        if self.announce and state.on and state.link is not None:
+            line = self.link_line(state)
+            self.ui(Chat(line if isinstance(line, ChatLine) else ChatLine(Role.SYSTEM, line)))
 
 
 # ---- small helpers -------------------------------------------------------------------
