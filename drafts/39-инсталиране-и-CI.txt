@@ -7,9 +7,12 @@
 
 1. pyproject.toml — ПАКЕТИТЕ
   Основни (мозък + тяло): httpx, python-dotenv, chromadb, numpy, spylls,
-    pillow, glfw, moderngl, imgui-bundle; само в Linux и jeepney (връзката
-    с телефона минава през BlueZ по D-Bus — phone.py; в Windows Bluetooth
-    сокетите са в самия Python).
+    pillow, glfw, moderngl, imgui-bundle; за връзката отвсякъде —
+    websockets (поне 15: в синхронния ѝ сървър има ping), cryptography и
+    segno (QR кодът); само в Linux и jeepney (връзката с телефона минава
+    през BlueZ по D-Bus — phone.py; в Windows Bluetooth сокетите са в самия
+    Python). Програмата cloudflared не е пакет: Tomo я изтегля сам при
+    първото /link on (48-tomo.remote).
   Допълнения:
     speech — piper-tts, torch, torchaudio, soundfile, miocodec (от GitHub, на
              фиксиран commit), vosk, onnx-asr[cpu,hub], sounddevice (без Linux);
@@ -19,7 +22,8 @@
     all    — speech + camera (това инсталират инсталаторите);
     dev    — pytest.
   Команди: tomo (с конзола) и tomo-desktop (без конзола) → tomo.__main__:main.
-  Шейдърът mtoon.glsl е включен като package data.
+  Шейдърът mtoon.glsl и страницата remote.html са включени като package
+  data.
   Инсталиране за разработка:
     uv venv --python 3.12
     uv pip install -r pyproject.toml --extra all --extra dev
@@ -28,14 +32,17 @@
 Всяка настройка с обяснение (виж 02-tomo.config и docs/archive.md, раздел 5).
 Инсталаторите го копират като .env, ако такъв още няма. Нови: TOMO_ARCHIVE
 (архивът на чатовете, вкл.), TOMO_ARCHIVE_MODEL (embeddinggemma-2; друг модел
-започва архива отначало) и TOMO_PHONE (връзката с телефона, вкл.).
+започва архива отначало), TOMO_PHONE (връзката с телефона, вкл.),
+TOMO_REMOTE (връзката отвсякъде при всяко стартиране, изкл.) и
+TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
 
 3. WINDOWS — packaging/windows/
   tomo.iss      — Inno Setup 6: инсталира за текущия потребител (без
                   администраторски права) в %LOCALAPPDATA%\Programs\Tomo:
                   кода (tomo/, scripts/), моделите на персонажите,
                   pyproject.toml, README.md, LICENSE, .env, речника за
-                  българския (assets/grammar), uv.exe и двата скрипта по-долу.
+                  българския (assets/grammar), страницата за браузъра
+                  (tomo\*.html), uv.exe и двата скрипта по-долу.
                   Две отметки (задачи), и двете включени:
                     models — гласът, „Hey Tomo“ и камерата (около 2 GB);
                     model  — Ollama и трите модела (около 12 GB).
@@ -43,7 +50,8 @@
                   „Set up Tomo's voice and camera“, „Download Tomo's
                   models“, „Tomo settings“ (.env в Notepad); по избор на
                   работния плот и при влизане. При деинсталиране се трият
-                  .venv и __pycache__, а .env остава.
+                  .venv, __pycache__ и изтеглената tools\cloudflared.exe, а
+                  .env остава.
   setup.ps1     — първо проверява за Microsoft Visual C++ runtime (поне
                   14.40 — паметта, чатът и гласовете без него не тръгват) и
                   ако липсва или е стар, го изтегля от Microsoft и го
@@ -102,25 +110,41 @@
 
 5. CI — .github/workflows/build.yml
   Пуска се при всяко изпращане (във всеки клон), при етикет v*, при pull
-  request и ръчно. Четири задачи:
+  request и ръчно. Шест задачи:
   test      — на ubuntu-24.04 и windows-2022: uv, Python 3.12, основните
               пакети + pytest (без тежките speech/camera), всички тестове.
+  internet-link — на ubuntu-24.04 и windows-2022: Playwright и Chromium,
+              после test_remote, test_remote_page и test_remote_live с
+              TOMO_LIVE_TUNNEL=1 — през истински тунел на Cloudflare, с
+              cloudflared, изтеглена от самия Tomo. Снимките на страницата
+              остават като артефакт. Ако Cloudflare откаже тунел за 5
+              минути, тестовете през него се прескачат с предупреждение.
   ollama    — на Windows: скриптовете на инсталатора наистина работят —
               парсват се в Windows PowerShell 5.1, get-model.ps1 -NoModels
               инсталира и пуска Ollama, embeddinggemma-2 прави вектор на
               реплика и на снимка; после истинският ред от README-то
               (install.ps1 от raw.githubusercontent.com и кодът, и двете от
               същия commit, без моделите) инсталира Tomo, всеки пакет се
-              импортира, преките пътища и записът са там, а uninstall.ps1
-              маха всичко освен .env.
+              импортира (и tomo.remote, със страницата си), преките
+              пътища и записът са там, а uninstall.ps1 маха всичко освен
+              .env.
   installer — на Windows, след успешни test и ollama: изтегля uv.exe,
               сглобява Tomo-Setup-<версия>.exe с Inno Setup (версията е от
               pyproject.toml или от етикета v*), качва го като артефакт и
               при етикет v* го прикача към издание (release).
-  android   — на ubuntu-24.04 с Java 17: тестовете на приложението и
-              подписаният APK (./gradlew testDebugUnitTest
-              assembleRelease); качва Tomo-phone.apk като артефакт и при
-              етикет v* го прикача към изданието.
+  android   — на ubuntu-24.04 с Java 17: пуска заместника на Tomo
+              (tests/echo_tomo.py, с Python 3.12, websockets и
+              cryptography), после тестовете на приложението с
+              TOMO_ECHO=ws://127.0.0.1:8765/link (проверява, че
+              EchoTomoTest не е прескочен) и подписания APK (./gradlew
+              testDebugUnitTest assembleRelease); качва Tomo-phone.apk като
+              артефакт и при етикет v* го прикача към изданието.
+  android-tunnel — на ubuntu-24.04: echo_tomo.py --tunnel отваря тунел на
+              Cloudflare с кода на Tomo, а EchoTomoTest минава през него
+              (wss://…trycloudflare.com/link). При отказ от Cloudflare за 5
+              минути — предупреждение.
+  internet-link и android-tunnel не спират изданието: installer чака само
+  test и ollama.
 
 6. ЗА ЕКИПА
 - Нова зависимост: добавете я в pyproject.toml в правилната група; ако е

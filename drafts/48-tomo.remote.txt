@@ -1,0 +1,158 @@
+МОДУЛ: tomo/remote.py, tomo/remote.html
+ЧАСТ: Връзката отвсякъде (до тялото, като 46-tomo.phone)
+НАКРАТКО: Tomo отвсякъде по света — за приложението за телефона и за всеки
+браузър — през временен тунел на Cloudflare, с криптиране от край до край.
+
+1. ЗА КАКВО СЛУЖИ
+Bluetooth стига до другия край на стаята; тази връзка — до всяка точка на
+света. След /link on Tomo отваря временен адрес в интернет
+(https://<думи>.trycloudflare.com — без акаунт, без домейн, без отваряне на
+портове на рутера) и дава връзка: адреса и ключ след #k=, като текст и като
+QR код. С нея приложението за телефона (47-android) и всеки браузър стигат
+до Tomo и правят същото, което телефонът прави през Bluetooth: чатът,
+снимките, малката Tomo, разходката, нов чат, скриване. Връзката е затворена,
+докато потребителят не я поиска.
+
+2. КАК РАБОТИ
+Remote (едно за цялото приложение; създава го __main__) — отваря и затваря
+всичко по молба на /link (43-tomo.slash):
+  - start(): нов ключ (make_key — 32 случайни байта), Server на свободен
+    порт, собствените настройки за cloudflared (<данни>/cloudflared.yml —
+    без тях тунел на потребителя в ~/.cloudflared би взел мястото на
+    временния) и Tunnel;
+  - stop(): спира тунела и сървъра; свързаният през интернет получава
+    bye {reason: "closed"}, а телефонът през Bluetooth — remote {link: null};
+  - renew(): нов ключ (/link new) — старата връзка спира да работи, а който
+    е дошъл с нея, се изключва; адресът остава;
+  - state() → State(on, link, problem, retry_in); watch(callback) — slash.py
+    научава така кога връзката е готова и я показва в чата.
+
+Server — websockets (синхронният сървър, с ping на 20 s), само на
+127.0.0.1:
+  - "/" и "/index.html" → страницата (remote.html), с Content-Security-Policy:
+    само нейният скрипт и стил (SHA-256 на съдържанието им), връзки само към
+    същия адрес, нищо вградено отвън; всичко друго → 404;
+  - "/link" → WebSocket. handshake(): 16 байта нонс от клиента, 16 от
+    сървъра, session_keys() (HKDF-SHA256) → ключ за всяка посока; първото
+    съобщение трябва да се отвори и да е hello, иначе close(4401). Тогава
+    Channel (сокет, който запечатва и отваря — Sealer, Opener) отива в
+    phone.Link.attach(channel, "internet <IP>", INTERNET) — оттам нататък
+    това е телефон като всеки друг;
+  - до MAX_HANDSHAKES = 8 връзки наведнъж показват ключа, всяка за
+    HANDSHAKE_SECS = 15 s и с първо съобщение до HELLO_LIMIT = 16 KB.
+
+Криптирането („tomo link 1“):
+  - HKDF-SHA256 (RFC 5869): ikm — ключът, salt — нонсът на клиента и после
+    на сървъра, info — b"tomo link 1", 64 байта: [:32] към сървъра, [32:]
+    към клиента;
+  - всяко WebSocket съобщение — AES-256-GCM, нонс = брояч (12 байта,
+    big-endian, от 0, отделен за всяка посока), без допълнителни данни;
+  - отвътре: байт (1 — следва още, 0 — край) + до CHUNK = 64 KB от JSON реда
+    на протокола (без \n); Opener събира парчетата до LINE_LIMIT (24 MB).
+
+Tunnel — нишката tomo-tunnel:
+  - пуска cloudflared tunnel --no-autoupdate --grace-period 2s --config
+    <своите настройки> --url http://127.0.0.1:<порт> (spawn; в Windows — без
+    прозорец и в „job
+    object“, който я спира с Tomo дори ако Tomo бъде убит: tie_to_tomo,
+    untie);
+  - чете изхода ѝ: адресът (ADDRESS), свързването (UP = "Registered tunnel
+    connection"), грешките (trouble — редове с ниво ERR, и последните думи
+    при спиране; бележката на quic-go за UDP буферите в Linux не е грешка),
+    казани по човешки (plainly: 429 → „too many requests“, DNS → „is the
+    internet on?“);
+  - щом тунелът е свързан, нишката tomo-tunnel-reach пита адреса (answers,
+    на всеки REACH_EVERY = 2 s, до REACH_SECS = 90 s): DNS на Cloudflare има
+    нужда от няколко секунди, затова връзката се дава чак когато адресът
+    отговаря (иначе — с бележка);
+  - ако cloudflared спре или Cloudflare откаже, пуска я наново след
+    RETRY_SECS = 5, 15, 30, 60, 120, после на всеки 300 s.
+
+cloudflared() — откъде е програмата: TOMO_CLOUDFLARED, после PATH, после
+своето копие в tools (tools\ на инсталацията в Windows или <данни>/bin),
+изтеглено (download) от изданията на Cloudflare в GitHub — RELEASES +
+program_name() (cloudflared-windows-amd64.exe, cloudflared-linux-amd64 …) —
+и изтеглено наново след REFRESH_DAYS = 90 дни. По-малко от
+MIN_PROGRAM_BYTES се отказва.
+
+qr_picture(link, folder) — QR кодът на връзката (segno), PNG в
+<данни>/remote/; по един за връзка (старият се трие).
+
+remote.html — страницата: една HTML страница без външни файлове.
+  - чете ключа от location.hash (браузърът не го праща на сървъра);
+  - Web Crypto: HKDF, AES-GCM — същото като Sealer и Opener;
+  - Link: свързване, наново при прекъсване (с нарастващо изчакване), 4401 →
+    „This link doesn't work any more“, bye elsewhere → „Use here“, bye
+    closed → връзката е затворена или сменена;
+  - чатът, сцената с малката Tomo (до 42% от височината на екрана),
+    докосване → walk, менюто ⋮ (New chat, Hide at the side, а на Android —
+    Open in Tomo's app: intent://link?l=…), снимки (до 4, смалени до
+    1600 px, JPEG).
+  - page() я чете с \n вместо \r\n: така хешовете в политиката съвпадат с
+    това, което браузърът вижда, и при git checkout в Windows (CRLF).
+
+3. ОСНОВНИ ЕЛЕМЕНТИ
+  Remote(link, data_dir, tools, chosen=None, program=None) — on, state(),
+      watch(), start(), stop(), renew()
+  State(on, link, problem, retry_in)
+  Server(link, key, port=0) — port, request(), handle(), handshake(),
+      rekey(key), close()
+  Tunnel(port, program, config, told) — start(), stop()
+  Sealer(key).seal(message) → [кадри]; Opener(key, limit).open(кадър) →
+      съобщение или None; Channel — recv(), sendall(), close()
+  make_key(), make_link(address, key), parse_link(link), hkdf(),
+  session_keys(), counted(), page(), page_policy(), respond(),
+  program_name(), download(), cloudflared(), trouble(), plainly(), spawn(),
+  tie_to_tomo(), untie(), answers(), end(), qr_picture()
+  INFO = b"tomo link 1", KEY_BYTES = 32, NONCE_BYTES = 16, CHUNK = 64 KB,
+  HELLO_LIMIT = 16 KB, HANDSHAKE_SECS = 15, MAX_HANDSHAKES = 8,
+  WRONG_KEY = 4401, RETRY_SECS, REACH_SECS = 90, REACH_EVERY = 2,
+  REFRESH_DAYS = 90
+
+4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
+Използва: phone (Link.attach, set_remote, drop; INTERNET, LINE_LIMIT),
+websockets (сървърът), cryptography (AES-GCM), httpx (изтеглянето и
+проверката на адреса), segno (QR кодът), ctypes (job object в Windows).
+Използва се от: __main__ (създава Remote; при TOMO_REMOTE=true го отваря;
+накрая го затваря), brain → slash (/link, link_line, link_changed),
+config (remote, cloudflared, tools_dir).
+Другите краища на протокола: remote.html (браузърът) и
+android/…/InternetConnection.kt, Seal.kt, InternetLink.kt (приложението).
+
+5. ТЕСТОВЕ
+tests/test_remote.py (23; cloudflared е подменен със скрипт, който пише
+същите редове): криптирането — векторите, общи със страницата и
+приложението (KEY = bytes(range(32)), нонсовете 0x20…/0x30…, запечатаният
+hello), дълъг ред на части, чуждото не се отваря; връзката и ключът след #;
+страницата и политиката ѝ (и от CRLF checkout); телефон с ключа и без него
+(4401, а свързаният остава); поемането на връзката; новият ключ изключва
+стария; телефонът през Bluetooth получава връзката; какво казва cloudflared;
+опитите отново; връзката се дава, щом адресът отговаря (или с бележка);
+откъде е cloudflared; в Windows — job object; /link on, off, new; QR кодът.
+tests/test_remote_page.py (7) — страницата в истински Chromium (Playwright),
+срещу истинския Server: криптирането в JavaScript, целият разговор, грешен
+ключ, „Use here“, новата връзка, прекъсване, затваряне — без грешки в
+конзолата. Без Playwright се прескачат.
+tests/test_remote_live.py (3, само с TOMO_LIVE_TUNNEL=1) — през истински
+тунел на Cloudflare: телефон, браузър и новата връзка, която спира старата.
+tests/echo_tomo.py — заместник на Tomo (Server + phone.Link, тестовият ключ,
+отговор „You said: …“) за тестовете на приложението; с --tunnel — и през
+Cloudflare. CI пуска всичко това (39-инсталиране-и-CI).
+
+6. ЗА ЕКИПА
+- Протоколът на криптирането е на три места: тук, в remote.html и в
+  android/…/Seal.kt и InternetConnection.kt. Промяна → и на трите места, и
+  нова стойност в info (b"tomo link 2"), за да не се разбират погрешно
+  старите и новите краища; векторите в тестовете — и на трите места.
+- Никога не записвайте ключа или цялата връзка в журнала: в tomo.log отива
+  само адресът.
+- Нищо, дошло през интернет, не е по-доверено от чата: минава през същия
+  модел и същите защити на командите. Връзката е като парола.
+- Сървърът е само на 127.0.0.1 — не го пускайте на 0.0.0.0: до него трябва
+  да се стига само през тунела.
+- Временните тунели на Cloudflare нямат гаранции, а машините на GitHub
+  често получават „429“ — затова тестовете през тях чакат до 5 минути и
+  после се прескачат с предупреждение, а изданието не ги чака.
+- Нова страница или промяна в нея: хешовете в политиката се смятат сами
+  (page_policy), но вграден скрипт или стил извън <script>/<style> (напр.
+  style="…" или onclick) политиката ще спре.

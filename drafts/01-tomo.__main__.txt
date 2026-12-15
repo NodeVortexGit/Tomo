@@ -18,13 +18,18 @@
      повече. Шумните библиотеки (httpx, chromadb…) са ограничени до WARNING.
   5) single_instance() — заключва файла tomo.lock (msvcrt в Windows, fcntl в
      Linux). Ако друго копие на Tomo го държи, програмата излиза тихо.
-  6) Brain.start(cfg) пуска мозъка (04-tomo.brain).
-  7) Ако връзката с телефона е включена (TOMO_PHONE, по подразбиране да):
-     Link(cfg.persona_name).start() — обявява Tomo по Bluetooth и чака
-     телефона в свои нишки (46-tomo.phone). Без Bluetooth не пречи на
-     нищо: опитва пак след минута.
+  6) Link(cfg.persona_name, listen=…).start() — връзката с телефона
+     (46-tomo.phone). Ако TOMO_PHONE е включено (по подразбиране да), тя
+     обявява Tomo по Bluetooth и чака телефона в свои нишки; без Bluetooth
+     не пречи на нищо: опитва пак след минута. С TOMO_PHONE=false не слуша
+     за Bluetooth, но приема връзките отвсякъде.
+  7) Remote(phone, …) — връзката отвсякъде (48-tomo.remote), още затворена.
+     Brain.start(cfg, remote) пуска мозъка (04-tomo.brain) — /link я отваря
+     и затваря. С TOMO_REMOTE=true тя се отваря веднага (грешка тук не спира
+     Tomo — /link казва какво не е наред).
   8) App(brain, phone).run() — главният цикъл на тялото (20-tomo.body.app).
-     Накрая (и при грешка) phone.close() казва „bye“ на телефона.
+     Накрая (и при грешка) remote.stop() затваря тунела, а phone.close()
+     казва „bye“ на телефона.
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
   main(argv)          — входната функция (и за командата `tomo` от pyproject)
@@ -33,7 +38,7 @@
   single_instance(dir) — заключване „само едно копие“
 
 4. ВРЪЗКИ
-Използва: config, brain, body.app, phone, ask.
+Използва: config, brain, body.app, phone, remote, ask.
 Използва се от: pyproject.toml ([project.scripts] tomo,
 [project.gui-scripts] tomo-desktop), инсталаторите (pythonw -m tomo).
 

@@ -38,6 +38,9 @@ run_loop() при стартиране:
   UserMessage с „/“ → командата (slash.py): тя и отговорът на Slash.run
                     се показват, не се записват. Таймер, който изтече: тя маха
                     и го казва на глас (speak; при изключен глас — beep).
+                    /link отваря и затваря връзката отвсякъде (remote — от
+                    __main__); бележката с връзката може да дойде и по-късно,
+                    от нишката на тунела, щом тя се отвори.
   SetChatSize     → размерът на чата в snapshots („chat-size“); при
                     стартиране се праща обратно като ChatSize.
   UserMessage     → attach(): копия и метаданни на снимките (ако има,
@@ -91,7 +94,8 @@ BrainHandle носи и две неща, споделени с тялото: bod
 3. ОСНОВНИ ЕЛЕМЕНТИ
   BrainHandle.send(msg)  — от всяка нишка (call_soon_threadsafe)
   BrainHandle.poll()     — всичко ново от мозъка (queue.SimpleQueue)
-  Brain.start(cfg)       — нишката "tomo-brain" (daemon)
+  Brain.start(cfg, remote=None) — нишката "tomo-brain" (daemon); remote —
+                           връзката отвсякъде (48-tomo.remote) за /link
   run_loop, attach, handle_user_text, new_chat, show_chat,
   load_cached_catalog, scan_catalog
   ChatMemory (.left, .talked, .run, .read)
