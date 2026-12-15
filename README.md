@@ -64,8 +64,8 @@ Tomo е настолно приложение за Windows и Linux — асис
 - [Ollama](https://ollama.com/download) 0.30.5 или по-нова и моделът
   `gemma4:12b-it-qat` (около 7,2 GB), а за проверката на българския —
   `hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M` (около 2,5 GB), а за
-  архива на чатовете — `embeddinggemma-2` (около 1,3 GB). В Windows
-  инсталаторът на Tomo ги слага сам
+  архива на чатовете — `embeddinggemma-2` (около 1,3 GB). В Windows и
+  двата начина на инсталиране по-долу ги слагат сами
 - Препоръчително: видеокарта с поне 8 GB памет и 16 GB оперативна памет
 - Около 17 GB свободно място на диска
 - Интернет — само докато се инсталира
@@ -73,33 +73,46 @@ Tomo е настолно приложение за Windows и Linux — асис
 
 ### Стъпки за стартиране (Windows)
 
-**С един ред в PowerShell** — без .exe и без предупреждението на SmartScreen.
-Отворете PowerShell (от менюто „Старт“) и поставете:
+Има два начина — изберете единия. И двата слагат едно и също: Tomo и
+неговия Python, Microsoft Visual C++ Redistributable (ако липсва), Ollama
+(ако го няма) и настройките му, моделите Gemma, BgGPT и EmbeddingGemma 2,
+гласа и камерата — около 15 GB, само веднъж, затова отнема време. Не е нужно
+нищо да се прави на ръка.
 
-```powershell
-irm https://raw.githubusercontent.com/NodeVortexGit/Tomo/main/install.ps1 | iex
-```
+#### Начин 1: с един ред в PowerShell
 
-Редът прави същото като инсталатора по-долу — Tomo, неговия Python,
-Microsoft Visual C++ Redistributable (ако липсва), Ollama и моделите, гласа и
-камерата, на същото място и с преките пътища в менюто „Старт“ — и накрая
-пуска Tomo. Пуснат отново, обновява Tomo, като пази настройките и паметта.
-Деинсталира се от *Settings › Apps › Tomo* или от „Uninstall Tomo“ в менюто
-„Старт“.
+Без .exe и без предупреждението на SmartScreen.
 
-**Или с инсталатора:**
+1. Отворете PowerShell: в менюто „Старт“ напишете `PowerShell` и натиснете
+   Enter (не е нужно като администратор).
+2. Поставете този ред и натиснете Enter:
+   ```powershell
+   irm https://raw.githubusercontent.com/NodeVortexGit/Tomo/main/install.ps1 | iex
+   ```
+3. Изчакайте, докато се появи „Tomo is ready.“ Ако междувременно Windows
+   поиска разрешение за Microsoft Visual C++ Redistributable, натиснете *Yes*.
+4. Tomo тръгва сам — кликнете върху персонажа, за да отворите чата.
+   Следващия път го пуснете от менюто „Старт“.
 
-1. Изтеглете `Tomo-Setup-<версия>.exe` (от страницата *Releases* или като
+Същият ред обновява Tomo, като пази настройките и паметта. Ако
+инсталирането прекъсне (например без интернет), пуснете реда отново.
+
+#### Начин 2: с инсталатора (.exe)
+
+1. Изтеглете `Tomo-Setup-<версия>.exe` от
+   [Releases](https://github.com/NodeVortexGit/Tomo/releases) (или като
    артефакт `Tomo-Setup-windows` от GitHub Actions).
-2. Пуснете го и оставете всички отметки. Ако Windows покаже „Windows protected
-   your PC“, натиснете *More info* › *Run anyway* (инсталаторът не е
-   подписан). Той сам инсталира всичко: Ollama
-   (ако го няма) и настройките му, Microsoft Visual C++ Redistributable (ако
-   липсва — тогава Windows пита веднъж за разрешение), моделите Gemma, BgGPT и
-   EmbeddingGemma 2, гласа и камерата — около 15 GB, само веднъж, затова
-   отнема време. Не е нужно нищо да се прави на ръка.
-3. Стартирайте **Tomo** от менюто „Старт“ и кликнете върху персонажа, за да
-   отворите чата.
+2. Пуснете го. Ако Windows покаже „Windows protected your PC“, натиснете
+   *More info* › *Run anyway* (инсталаторът не е подписан).
+3. Приемете лиценза (*I accept the agreement*), оставете отметките както са
+   и натискайте *Next*, а накрая *Install*. Ако Windows поиска разрешение за
+   Microsoft Visual C++ Redistributable, натиснете *Yes*.
+4. На последния екран оставете отметката *Start Tomo* и натиснете *Finish*.
+   Кликнете върху персонажа, за да отворите чата. Следващия път го пуснете
+   от менюто „Старт“.
+
+И при двата начина Tomo се деинсталира от *Settings › Apps › Tomo* или от
+„Uninstall Tomo“ в менюто „Старт“.
 
 ### Стъпки за стартиране (Linux или от изходния код)
 
