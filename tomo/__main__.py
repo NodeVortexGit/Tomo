@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from .body.app import App
 
-        App(brain, phone).run()
+        App(brain, phone, remote.devices).run()
     except Exception:
         log.exception("the window stopped with an error")
         return 1

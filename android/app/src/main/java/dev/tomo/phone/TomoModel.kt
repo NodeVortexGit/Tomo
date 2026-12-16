@@ -46,10 +46,16 @@ sealed interface Status {
     data object BluetoothOff : Status
     data object ChooseComputer : Status
     data class Connecting(val failures: Int) : Status
+
+    /** Reached over the internet link: Tomo is asking whoever is at the computer to let this phone in. */
+    data object Waiting : Status
     data object Connected : Status
 
     /** Another phone or a browser took over: this one waits to be asked back ("Use here"). */
     data object Elsewhere : Status
+
+    /** Not let in at the computer — or no one answered there in time ([unanswered]): it asks again when told to. */
+    data class TurnedAway(val unanswered: Boolean) : Status
 }
 
 /** A device this phone is paired with, which Tomo may be on. */
@@ -69,6 +75,10 @@ sealed interface Picture {
  */
 class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     private val prefs = app.getSharedPreferences("tomo", Context.MODE_PRIVATE)
+
+    /** This phone's own ID for Tomo, made the first time and kept (see [Protocol.newDeviceId]). */
+    private val deviceId: String = prefs.getString(KEY_DEVICE_ID, null)?.takeIf(Protocol::isDeviceId)
+        ?: Protocol.newDeviceId().also { prefs.edit().putString(KEY_DEVICE_ID, it).apply() }
 
     override var status by mutableStateOf<Status>(Status.Connecting(0))
         private set
@@ -111,7 +121,10 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     private var choosing = false // a computer to choose, asked for: nothing is tried meanwhile
     private var ending: Ending? = null // why the connection in use is ending, as Tomo said
 
-    private enum class Ending { LOST, ELSEWHERE, CLOSED, STALE, TOMO_CLOSING }
+    private enum class Ending { LOST, ELSEWHERE, CLOSED, STALE, DENIED, UNANSWERED, TOMO_CLOSING }
+
+    /** Tomo isn't to be tried by itself now: in use elsewhere, or this phone wasn't let in. */
+    private val asked get() = status == Status.Elsewhere || status is Status.TurnedAway
 
     /** The app is in sight: connect (or stay connected). */
     fun start() {
@@ -132,7 +145,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
 
     /** Check what's needed, and connect — over Bluetooth to the computer chosen, or the internet link. */
     override fun refresh() {
-        if (!wanted || status == Status.Elsewhere || linking?.isActive == true) return
+        if (!wanted || asked || linking?.isActive == true) return
         if (ways().isEmpty()) {
             status = bluetoothProblem() ?: Status.ChooseComputer
             return
@@ -188,7 +201,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         computerName = computer.name
         choosing = false
         disconnect()
-        if (status == Status.Elsewhere) status = Status.Connecting(0)
+        if (asked) status = Status.Connecting(0)
         lines.clear()
         pictures.clear()
         shownPictures.clear()
@@ -213,7 +226,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         choosing = false
         if (connection == null) { // not in use yet: at once, rather than after a wait
             disconnect()
-            if (status == Status.Elsewhere) status = Status.Connecting(0)
+            if (asked) status = Status.Connecting(0)
             refresh()
         }
         return true
@@ -228,6 +241,13 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
     /** Another device took over: take Tomo back here. */
     override fun useHere() {
         if (status != Status.Elsewhere) return
+        status = Status.Connecting(0)
+        refresh()
+    }
+
+    /** Not let in (or no answer): ask the computer again. */
+    override fun askAgain() {
+        if (status !is Status.TurnedAway) return
         status = Status.Connecting(0)
         refresh()
     }
@@ -267,9 +287,14 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
                     null // Bluetooth's permission, taken back: the next round sees it
                 } ?: continue
                 reached = true
-                when (session(c)) {
+                when (val ended = session(c)) {
                     Ending.ELSEWHERE -> {
                         status = Status.Elsewhere
+                        via = null
+                        return
+                    }
+                    Ending.DENIED, Ending.UNANSWERED -> {
+                        status = Status.TurnedAway(unanswered = ended == Ending.UNANSWERED)
                         via = null
                         return
                     }
@@ -319,7 +344,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         ending = null
         // Pictures asked for on an earlier link: ask again.
         pictures.filterValues { it == Picture.Loading }.keys.toList().forEach { pictures.remove(it) }
-        c.send(Protocol.hello(Build.MODEL ?: "phone"))
+        c.send(Protocol.hello(Build.MODEL ?: "phone", deviceId))
         try {
             c.run { handle(c, it) }
         } catch (e: StaleLink) {
@@ -330,7 +355,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         connection = null
         look = null
         thinking = false
-        if (status == Status.Connected) status = Status.Connecting(0)
+        if (status == Status.Connected || status == Status.Waiting) status = Status.Connecting(0)
         return ending ?: Ending.LOST
     }
 
@@ -357,7 +382,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         connection?.close()
         connection = null
         look = null
-        if (status == Status.Connected) status = Status.Connecting(0)
+        if (status == Status.Connected || status == Status.Waiting) status = Status.Connecting(0)
     }
 
     private suspend fun handle(c: Connection, message: Incoming) {
@@ -395,10 +420,18 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
                 if (given != link) keepLink(given) // the internet link as it is now (or closed)
             }
             Incoming.Pong -> Unit
+            Incoming.Waiting -> {
+                status = Status.Waiting
+                via = c.via
+                notice = null
+                if (c.via == Via.INTERNET) problem = null
+            }
             is Incoming.Bye -> {
                 ending = when (message.reason) {
                     Incoming.Bye.ELSEWHERE -> Ending.ELSEWHERE
                     Incoming.Bye.CLOSED -> Ending.CLOSED
+                    Incoming.Bye.DENIED -> Ending.DENIED
+                    Incoming.Bye.UNANSWERED -> Ending.UNANSWERED
                     else -> Ending.TOMO_CLOSING // look for it again later
                 }
                 c.close()
@@ -485,6 +518,7 @@ class TomoModel(app: Application) : AndroidViewModel(app), TomoUi {
         const val KEY_NAME = "computer_name"
         const val KEY_LINK = "internet_link" // the whole link, with its key: this app's own settings only
         const val KEY_VIA = "via" // the way that worked last
+        const val KEY_DEVICE_ID = "device_id" // this phone's own ID for Tomo
         const val KEEP_MS = 60_000L // out of sight this long, the link is let go
         const val MAX_WAIT_MS = 30_000L // between tries to connect, at most
         const val MAX_LINES = 400

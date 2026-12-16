@@ -2,7 +2,9 @@
 Tomo's own copy of cloudflared, downloaded from Cloudflare's releases, opens
 a trycloudflare.com address; a phone (played here in Python) and a browser
 (Chromium, with Playwright) reach Tomo through it, sealed with the link's
-key; a new link shuts out the old one, and closing it ends cloudflared.
+key, and wait to be let in (the tests let them in, as whoever is at the
+computer would); a new link shuts out the old one, and closing it ends
+cloudflared.
 
 Run only where trycloudflare.com can be reached, with TOMO_LIVE_TUNNEL=1 (CI's
 "internet link" job does). Cloudflare limits how many quick tunnels it
@@ -42,6 +44,14 @@ def tunnel(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(remote.shutil, "which", lambda name: None)  # Tomo's own copy, as on most computers
         r = remote.Remote(link, folder, folder / "bin")
+        asked = []  # the devices that asked to be let in
+
+        def let_in():
+            for request in r.devices.waiting():
+                asked.append(request)
+                r.devices.answer(request, True, False)
+
+        r.devices.watch(let_in)
         r.start()
         try:
             deadline = time.monotonic() + OPEN_SECS
@@ -57,7 +67,7 @@ def tunnel(tmp_path_factory):
             program = folder / "bin" / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
             assert program.is_file(), "cloudflared wasn't downloaded to Tomo's tools"
             print("the tunnel is open:", remote.parse_link(state.link)[0])
-            yield link, r
+            yield link, r, asked
         finally:
             process = r.tunnel.process if r.tunnel is not None else None
             r.stop()
@@ -161,10 +171,12 @@ def opened(playwright, link: str):
 
 
 def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
-    link, r = tunnel
+    link, r, asked = tunnel
     client = reached(r.state().link)
     hello = client.next("hello", WAIT)
     assert (hello["app"], hello["name"]) == ("tomo", "Tomo")
+    client.next("waiting", WAIT)  # it was asked about first
+    assert asked[-1].device.name == "test" and asked[-1].where  # from where, as Cloudflare saw it
     client.next("transcript", WAIT)
     assert requests(link, "connected", timeout=WAIT)[-1]["name"] == "test"
     client.send(type="say", text="Hello from far away", pictures=[])
@@ -186,7 +198,7 @@ def test_a_phone_reaches_tomo_through_cloudflare(tunnel):
 
 def test_a_browser_reaches_tomo_through_cloudflare(tunnel):
     sync_api = pytest.importorskip("playwright.sync_api")
-    link, r = tunnel
+    link, r, _ = tunnel
     with sync_api.sync_playwright() as p:
         browser, page, errors = opened(p, r.state().link)
         try:
@@ -206,7 +218,7 @@ def test_a_browser_reaches_tomo_through_cloudflare(tunnel):
 
 
 def test_a_new_link_shuts_out_the_old_one_through_cloudflare(tunnel):
-    link, r = tunnel
+    link, r, _ = tunnel
     old = r.state().link
     client = reached(old)
     client.next("hello", WAIT)

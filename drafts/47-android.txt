@@ -26,7 +26,9 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
 Екраните (ui/TomoApp.kt):
   - горе: името, състоянието (точка и думи: „On <компютъра>, over
     Bluetooth / over the internet“, „Connecting…“, „Can't reach … — trying
-    again“, „In use on another device“, „Not connected“…) и менюто ⋮
+    again“, „In use on another device“, „Waiting for <компютъра> to let
+    this phone in“, „Not let in on …“, „No answer on …“, „Not
+    connected“…) и менюто ⋮
     („New chat“, „Hide at the side“ / „Come out“, „Internet link…“ —
     прозорец с LinkCard, „Choose the computer (Bluetooth)“);
   - сцената (Stage): умаленият екран на компютъра в неговите пропорции
@@ -46,11 +48,19 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
     code“ (GmsBarcodeScanning, само QR), „Paste the link“ (от клипборда) и
     „Forget this link“;
   - Elsewhere: друго устройство е поело връзката — чатът остава, а долу е
-    „Use here“, който си я връща.
+    „Use here“, който си я връща;
+  - Waiting: компютърът пита дали да пусне телефона — чатът и бележка
+    „… is asking on <компютъра> whether to let this phone in: choose Allow
+    there.“; TurnedAway: не е пуснат (или никой не е отговорил навреме) —
+    чатът остава, а долу е „Ask again“.
 
 Състоянието (TomoModel.kt, AndroidViewModel, изпълнява TomoUi):
   - Status: NeedsPermission, NoBluetooth, BluetoothOff, ChooseComputer,
-    Connecting(failures), Connected, Elsewhere;
+    Connecting(failures), Connected, Waiting, Elsewhere,
+    TurnedAway(unanswered);
+  - номерът на телефона за Tomo (KEY_DEVICE_ID): Protocol.newDeviceId() —
+    32 случайни байта (SecureRandom), base64url — направен веднъж и пазен
+    в SharedPreferences; праща се в hello;
   - избраният компютър, връзката отвсякъде (KEY_LINK) и пътят, който е
     проработил последно (KEY_VIA), се помнят (SharedPreferences); start() и
     stop() идват от onStart и onStop на MainActivity, а връзката остава още
@@ -65,7 +75,9 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
   - как е свършила връзката (Ending): LOST — наново; ELSEWHERE — Status
     Elsewhere, без да си я връща сам; CLOSED (през интернет) и STALE
     (4401) — връзката отвсякъде се забравя, с бележка как се взима
-    новата; TOMO_CLOSING — пак, както след LOST;
+    новата; DENIED и UNANSWERED — Status TurnedAway, без нов опит, докато
+    потребителят не натисне „Ask again“ (askAgain()); TOMO_CLOSING — пак,
+    както след LOST;
   - useLink(text) — връзка от сканиране, поставяне, страницата или споделяне
     (InternetLink.parse); forgetLink(); useHere(); remote {link} от Tomo през
     Bluetooth я запазва сам;
@@ -91,7 +103,9 @@ InternetLink.kt: InternetLink.parse(text) — намира връзката къ
 ключ; toString() не показва ключа.
 Протоколът (Protocol.kt): Protocol (UUID-то, VERSION и съобщенията към
 компютъра), Role, Line и Incoming — Hello, Transcript, NewLine, Draft,
-Thinking, Hidden, Where, Look, Picture, Remote(link), Pong, Bye(reason).
+Thinking, Hidden, Where, Look, Picture, Remote(link), Pong, Waiting,
+Bye(reason: ELSEWHERE, CLOSED, DENIED, UNANSWERED…); hello(device, id) —
+{device, device_id, kind: "app", version}; newDeviceId(), isDeviceId().
 MainActivity.kt: take(intent) — връзката от страницата (VIEW tomo://link)
 или споделена от друго приложение (SEND text/plain) → useLink.
 
@@ -123,10 +137,11 @@ INTERNET. Bluetooth не е задължителен (uses-feature required="fal
 Cloudflare tunnel“ (виж 39-инсталиране-и-CI).
 
 5. ТЕСТОВЕ
-app/src/test/java/dev/tomo/phone/ (23 теста):
-  ProtocolTest.kt (9) — ред със снимка, целият чат, hello, мястото и
+app/src/test/java/dev/tomo/phone/ (26 теста):
+  ProtocolTest.kt (11) — ред със снимка, целият чат, hello, мястото и
     картинката ѝ, снимка, която я няма, пропускането на непознатото, bye с
-    причината, remote, съобщенията, които телефонът праща;
+    причината (и denied, unanswered), waiting, remote, номерът на
+    устройството, съобщенията, които телефонът праща;
   SealTest.kt (5) — HKDF, ключовете и запечатан ред (със същите вектори
     като Python и страницата), дълъг ред на части, чуждото не се отваря,
     броячът в нонса;
@@ -134,9 +149,11 @@ app/src/test/java/dev/tomo/phone/ (23 теста):
     текст и в tomo://, отказът на всичко друго;
   InternetConnectionTest.kt (3) — срещу MockWebServer: криптирано в двете
     посоки, 4401 → StaleLink, 530 → NoTunnel;
-  EchoTomoTest.kt (3) — срещу истинския сървър на Tomo (tests/echo_tomo.py,
+  EchoTomoTest.kt (4) — срещу истинския сървър на Tomo (tests/echo_tomo.py,
     адресът — в TOMO_ECHO; без него се прескачат): разговор със снимка от
-    300 KB, ключ, който не пасва, друго устройство поема връзката.
+    300 KB (след waiting — заместникът пуска всяко устройство), ключ, който
+    не пасва, друго устройство поема връзката, телефон, който компютърът
+    не пуска (името му завършва на „(turn away)“) → bye denied.
   python tests/echo_tomo.py &
   cd android && TOMO_ECHO=ws://127.0.0.1:8765/link ./gradlew testDebugUnitTest
 

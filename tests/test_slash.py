@@ -24,7 +24,8 @@ def test_typing_a_slash_offers_the_three_commands_then_what_each_can_do():
     # The command and a space: what it can do.
     assert fills("/memory ") == ["/memory add ", "/memory list", "/memory forget "]
     assert fills("/timer ") == ["/timer ", "/timer list", "/timer cancel"]
-    assert fills("/link ") == ["/link on", "/link off", "/link new"]
+    assert fills("/link ") == ["/link on", "/link off", "/link new", "/link devices", "/link forget "]
+    assert fills("/link forget 2") == ["/link forget "]
     assert fills("/TIMER L") == ["/timer list"]
     # Typing the arguments: the line being used stays as a reminder.
     assert fills("/memory add I like tea") == ["/memory add "]

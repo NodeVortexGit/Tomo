@@ -147,6 +147,8 @@ form { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
 // Tomo in a browser: the same link as Tomo's phone app (tomo/phone.py's
 // messages), through the internet link (tomo/remote.py), sealed end to end
 // with the key after "#k=" in this page's address, which never leaves it.
+// A browser new to Tomo waits until whoever is at the computer lets it in
+// (tomo/devices.py): it's known by an ID of its own, kept for this address.
 const VERSION = 1, CHUNK = 64 * 1024, MAX_PICTURES = 4, SEND_EDGE = 1600, MAX_LINES = 400;
 const PING_MS = 15000, SILENT_MS = 40000, WRONG_KEY = 4401;
 const $ = (id) => document.getElementById(id);
@@ -154,7 +156,7 @@ const encoder = new TextEncoder(), decoder = new TextDecoder();
 
 const state = {
   name: "Tomo", computer: "", lines: [], draft: "", thinking: false, hidden: false,
-  where: null, connected: false, stopped: false, failures: 0, picked: [],
+  where: null, connected: false, waiting: false, stopped: false, failures: 0, picked: [],
 };
 const pictures = new Map(); // id → data: URL, null (gone), or "" (asked for)
 
@@ -255,7 +257,7 @@ class Link {
       const [toServer, toClient] = await sessionKeys(this.key, this.nonce, new Uint8Array(data));
       this.sealer = new Sealer(toServer);
       this.opener = new Opener(toClient);
-      this.send({ type: "hello", device: deviceName(), version: VERSION });
+      this.send({ type: "hello", device: deviceName(), device_id: deviceId(), kind: "browser", version: VERSION });
       return;
     }
     const message = await this.opener.open(data);
@@ -278,8 +280,8 @@ class Link {
     clearInterval(this.timer);
     if (link !== this) return;
     link = null;
-    const was = state.connected;
-    state.connected = false;
+    const was = state.connected || state.waiting;
+    state.connected = state.waiting = false;
     if (code === WRONG_KEY) return stop("This link doesn't work any more: Tomo has a new one. Type /link in Tomo's chat on the computer to see it.");
     if (state.stopped) return render();
     state.failures = was ? 0 : state.failures + 1;
@@ -295,6 +297,20 @@ function deviceName() {
   return os ? `${browser} on ${os}` : browser;
 }
 
+let myId = null;
+
+function deviceId() { // this browser's own ID for Tomo: 32 random bytes, kept for this address
+  if (myId) return myId;
+  try {
+    const kept = localStorage.getItem("tomo-device");
+    if (kept && /^[A-Za-z0-9_-]{43}$/.test(kept)) return (myId = kept);
+  } catch (e) { /* no storage here: an ID for as long as the page is open */ }
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  myId = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  try { localStorage.setItem("tomo-device", myId); } catch (e) { /* kept for this page only */ }
+  return myId;
+}
+
 function connect() {
   if (link || state.stopped) return;
   const key = keyFromAddress();
@@ -305,7 +321,7 @@ function connect() {
 
 function stop(words, button, action) {
   state.stopped = true;
-  state.connected = false;
+  state.connected = state.waiting = false;
   if (link) { link.close(); link = null; }
   $("notice-text").textContent = words;
   const b = $("notice-button");
@@ -332,6 +348,7 @@ function handle(m) {
       state.name = m.name || "Tomo";
       state.computer = m.computer || "";
       state.connected = true;
+      state.waiting = false;
       state.failures = 0;
       for (const [id, got] of pictures) if (got === "") pictures.delete(id); // asked on an earlier link
       break;
@@ -350,9 +367,12 @@ function handle(m) {
       pictures.set(m.id, m.image ? "data:image/jpeg;base64," + m.image : null);
       for (const img of document.querySelectorAll(`[data-picture="${CSS.escape(m.id)}"]`)) showPicture(img.parentElement, m.id);
       return;
+    case "waiting": state.waiting = true; state.failures = 0; break; // until it's let in
     case "bye":
       if (m.reason === "elsewhere") return stop(`${state.name} is open on another device now.`, "Use here", carryOn);
       if (m.reason === "closed") return stop(`${state.name}'s internet link was closed or made anew on the computer. Type /link there to see the link.`);
+      if (m.reason === "denied") return stop("The computer didn't let this browser in.", "Ask again", carryOn);
+      if (m.reason === "unanswered") return stop("No one answered on the computer in time.", "Ask again", carryOn);
       break; // Tomo is closing: look for it again
     default: return; // pong, and anything newer than this page
   }
@@ -369,10 +389,13 @@ function render() {
   $("dot").style.background = live ? "var(--accent)" : state.stopped ? "var(--danger)" : "var(--amber)";
   $("status").textContent = live ? `Connected${where}, over the internet`
     : state.stopped ? "Not connected"
+    : state.waiting ? "Waiting to be let in…"
     : state.failures ? "Can't reach Tomo — trying again…" : "Connecting…";
   $("stage").classList.toggle("live", live);
   $("stage-note").textContent = live ? ""
-    : state.stopped ? "" : state.failures ? `Can't reach ${state.name}. Is it running on the computer, with its internet link open? Trying again…`
+    : state.stopped ? ""
+    : state.waiting ? `${state.name} is asking on the computer whether to let this browser in: choose Allow there.`
+    : state.failures ? `Can't reach ${state.name}. Is it running on the computer, with its internet link open? Trying again…`
     : `Connecting to ${state.name}…`;
   $("tomo").style.display = live && state.where && $("tomo").src ? "block" : "none";
   for (const id of ["text", "add"]) $(id).disabled = !live;

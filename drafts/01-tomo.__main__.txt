@@ -27,7 +27,9 @@
      Brain.start(cfg, remote) пуска мозъка (04-tomo.brain) — /link я отваря
      и затваря. С TOMO_REMOTE=true тя се отваря веднага (грешка тук не спира
      Tomo — /link казва какво не е наред).
-  8) App(brain, phone).run() — главният цикъл на тялото (20-tomo.body.app).
+  8) App(brain, phone, remote.devices).run() — главният цикъл на тялото
+     (20-tomo.body.app); remote.devices — за прозорчето, в което се пускат
+     новите устройства (50-tomo.body.asking).
      Накрая (и при грешка) remote.stop() затваря тунела, а phone.close()
      казва „bye“ на телефона.
 

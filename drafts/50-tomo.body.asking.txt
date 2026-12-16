@@ -1,0 +1,69 @@
+МОДУЛ: tomo/body/asking.py
+ЧАСТ: Тяло — прозорчето „A device wants to use Tomo“
+НАКРАТКО: Прозорчето горе на екрана, в което човекът пред компютъра пуска
+ново устройство през връзката отвсякъде или му отказва: Allow, Deny и
+„Remember my choice for this device“.
+
+1. ЗА КАКВО СЛУЖИ
+Когато през връзката отвсякъде дойде устройство, което Tomo не познава
+(49-tomo.devices), то чака, а тук се пита дали да влезе. Показва:
+  - заглавието „A device wants to use Tomo“ и вдясно колко остава (m:ss;
+    при посочване — „No answer by then, and the device is told no one
+    answered.“);
+  - името на устройството (удебелено), а под него — „Tomo's app“ или „A
+    browser“, „over the internet“ и IP адреса, от който идва;
+  - ако пуснато устройство с друг номер вече има това име — с червено:
+    „Not the <име> let in before: another device with its name.“;
+  - отметката „Remember my choice for this device“ (а за браузър —
+    бележка, че той се помни само докато адресът на Tomo е същият);
+  - Allow и Deny;
+  - „Don't know it? Deny it, then type /link new in the chat: the link it
+    came with stops working.“ и колко още чакат.
+
+2. КАК РАБОТИ
+Asking(devices).draw(ui, width) — всеки кадър, в ImGui кадъра на тялото
+(body/app.py), след чата и картата на серията, така че е над всичко:
+  - devices.waiting() — показва се най-старата заявка (една по една);
+    отметката се пази за всяка заявка (remember), докато не бъде
+    отговорена или не отмине;
+  - прозорец без рамка и заглавие, BOX_W = 420 px широк, TOP = 64 px от
+    горния край, в средата; висок колкото съдържанието;
+  - бутоните работят чак ARM_SECS = 0,6 s след като заявката се покаже
+    (begin_disabled) — така кликване, предназначено за друго (например
+    второто кликване на двойно кликване), не я отговаря;
+  - Allow или Deny → devices.answer(request, allow, remember).
+rect — къде е прозорчето (за мишката: app.py го пита с over(x, y), за да
+не затвори чата при кликване върху него и мишката над него да е на Tomo —
+wants_mouse); places — къде са отметката и бутоните (за теста).
+
+3. ОСНОВНИ ЕЛЕМЕНТИ
+  Asking(devices) — draw(ui, width), contents(ui, request, more),
+      over(x, y), place(name); remember, shown, rect, places
+  note(words) — сивият текст
+  BOX_W = 420, TOP = 64, ARM_SECS = 0,6, PADDING = (16, 14), ACCENT,
+  DANGER, GREY
+
+4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
+Използва: imgui_bundle (imgui), devices (Devices, Request, BROWSER),
+body/ui.py (flags, vec4, удебеленият шрифт).
+Използва се от: body/app.py (App(brain, phone, devices) → Asking(devices)).
+
+5. ТЕСТОВЕ
+tests/test_body.py — test_the_box_lets_a_device_in_or_turns_it_away_as_clicked:
+истинското прозорче в ImGui, нарисувано без прозорец (OpenGL чрез EGL —
+фикстурата gl в tests/conftest.py; без EGL се прескача), с кликвания
+през io.add_mouse_pos_event / add_mouse_button_event: без заявки няма
+прозорче; то е горе, в средата; преди ARM_SECS бутоните не отговарят;
+отметката и Allow → приложението е пуснато и запомнено; после браузърът:
+Deny без отметката → отказано само този път (може да попита пак); накрая
+прозорчето изчезва.
+
+6. ЗА ЕКИПА
+- Текстът идва от устройството (името) — само през devices.plain();
+  ImGui показва низовете буквално (без printf форматиране), така че
+  „%s“ в името е безопасно.
+- Прозорчето не бива да се отговаря случайно: не махайте ARM_SECS и не
+  слагайте бутоните на място, където обикновено се кликва (например там,
+  където е чатът).
+- Нов текст в прозорчето → и в снимката за документацията
+  (docs/screenshots/13-asking.png) и в README.

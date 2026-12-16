@@ -10,6 +10,8 @@ model, so they're instant and do exactly what they say.
   /link                      Tomo's internet link, to reach Tomo from anywhere
   /link on | off             open it (a Cloudflare quick tunnel) or close it
   /link new                  a new link: the one handed out stops working
+  /link devices              the devices let in or turned away (devices.py)
+  /link forget <n|all>       forget one: it's asked about again next time
 
 What a command says goes in the chat as a note, which isn't kept: it's not
 part of the conversation (/link's note carries the link as a QR code too).
@@ -67,10 +69,13 @@ COMMANDS = (
     Command("/link on", "", "Open Tomo's internet link, through Cloudflare"),
     Command("/link off", "", "Close it: Tomo can't be reached from the internet"),
     Command("/link new", "", "A new link: the one handed out stops working"),
+    Command("/link devices", "", "The devices let in or turned away"),
+    Command("/link forget ", "<number or all>", "Forget a device: it's asked about again"),
 )
 
 LINK_USAGE = ("/link shows Tomo's internet link, /link on opens it, /link off closes it, "
-              "/link new makes a new one (the old one stops working).")
+              "/link new makes a new one (the old one stops working), /link devices lists the devices "
+              "let in or turned away, and /link forget <number or all> forgets them.")
 
 
 def is_command(text: str) -> bool:
@@ -269,9 +274,29 @@ class Slash:
             if not remote.on:
                 return "The internet link is closed. /link on opens it."
             remote.renew()
+        elif action == "devices":
+            return devices_line(remote.devices.known())
+        elif action == "forget" or action.startswith("forget "):
+            return self.forget_devices(action.removeprefix("forget").strip())
         elif action:
             return LINK_USAGE
         return self.link_line(remote.state())
+
+    def forget_devices(self, which: str) -> str:
+        """/link forget <number or all>: by the numbers /link devices shows."""
+        known = self.remote.devices.known()
+        if not known:
+            return "There are no devices to forget."
+        if which == "all":
+            chosen = known
+        elif which.isdigit() and 1 <= int(which) <= len(known):
+            chosen = [known[int(which) - 1]]
+        else:
+            return f"/link forget takes a number from /link devices (1 to {len(known)}), or all."
+        self.remote.forget(chosen)
+        names = ", ".join(c.device.name for c in chosen)
+        return (f"Forgot {names}: Tomo asks about {'it' if len(chosen) == 1 else 'them'} again next time "
+                "(and lets go of one using Tomo now).")
 
     def link_line(self, state: State) -> str | ChatLine:
         """The note for the internet link as it is."""
@@ -287,8 +312,9 @@ class Slash:
                     + (f" (For now: {state.problem}.)" if state.problem else ""))
         self.announce = False
         words = (f"Tomo from anywhere: {state.link}\n"
-                 "Scan the code with your phone, or open the link in a browser: whoever has it can talk to Tomo. "
-                 "/link new makes a new one (this one stops working), /link off closes it. "
+                 "Scan the code with your phone, or open the link in a browser. A device that's new here waits "
+                 "until you let it in, in a box on this screen; /link devices lists the ones you've answered. "
+                 "/link new makes a new link (this one stops working), /link off closes it. "
                  "The address changes when Tomo starts again."
                  + (f"\n(Note: {state.problem}.)" if state.problem else ""))
         if self.pictures is None:
@@ -312,6 +338,35 @@ class Slash:
 
 
 # ---- small helpers -------------------------------------------------------------------
+
+
+def devices_line(known: list) -> str:
+    """/link devices: the devices answered, numbered for /link forget."""
+    if not known:
+        return ("No device has asked to use Tomo yet. A new one waits until you let it in, "
+                "in a box on this screen.")
+    lines = ["The devices you've answered:"]
+    for i, c in enumerate(known, 1):
+        if c.device.kind == "browser":
+            lasts = "while the link's address stays the same"
+        elif c.remembered:
+            lasts = "remembered"
+        else:
+            lasts = "until Tomo closes"
+        used = f"; last here {when(c.used)}" if c.used else ""
+        lines.append(f"{i}. {c.device.name} ({c.device.what}): {'let in' if c.allow else 'turned away'}, "
+                     f"{lasts}{used}")
+    lines.append("/link forget <number> forgets one (Tomo asks about it again next time), /link forget all, them all.")
+    return "\n".join(lines)
+
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def when(seconds: float) -> str:
+    """A moment, in few words: "16 Dec, 14:03"."""
+    t = time.localtime(seconds)
+    return f"{t.tm_mday} {MONTHS[t.tm_mon - 1]}, {t.tm_hour:02d}:{t.tm_min:02d}"
 
 USAGE = "/timer takes whole minutes, 1 to 15: /timer 5, or /timer 5 tea."
 MINUTE_WORDS = {"m", "min", "mins", "minute", "minutes", "мин", "минута", "минути"}

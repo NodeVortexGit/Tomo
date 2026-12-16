@@ -141,13 +141,17 @@ fun TomoApp(model: TomoUi) {
                 TopBar(model)
                 Stage(model, Modifier.padding(horizontal = 12.dp).fillMaxWidth())
                 when (model.status) {
-                    Status.Connected, is Status.Connecting -> {
+                    Status.Connected, is Status.Connecting, Status.Waiting -> {
                         Chat(model, Modifier.weight(1f).fillMaxWidth()) { opened = it }
                         Input(model)
                     }
                     Status.Elsewhere -> {
                         Chat(model, Modifier.weight(1f).fillMaxWidth()) { opened = it }
                         Elsewhere(model)
+                    }
+                    is Status.TurnedAway -> {
+                        Chat(model, Modifier.weight(1f).fillMaxWidth()) { opened = it }
+                        TurnedAway(model)
                     }
                     else -> Setup(model, Modifier.weight(1f).fillMaxWidth())
                 }
@@ -167,7 +171,9 @@ private fun TopBar(model: TomoUi) {
         Status.Connected -> Accent to "On $computer, $way"
         is Status.Connecting ->
             Amber to if (status.failures == 0) "Connecting to $computer $way…" else "Can't reach $computer — trying again"
+        Status.Waiting -> Amber to "Waiting for $computer to let this phone in"
         Status.Elsewhere -> NameGrey to "In use on another device"
+        is Status.TurnedAway -> Danger to if (status.unanswered) "No answer on $computer" else "Not let in on $computer"
         Status.ChooseComputer -> NameGrey to "Not connected"
         Status.NeedsPermission -> Danger to "Needs Bluetooth permission"
         Status.BluetoothOff -> Danger to "Bluetooth is off"
@@ -284,7 +290,9 @@ private fun stageNote(model: TomoUi): String {
                     "scan it again (⋮ › Internet link). Trying again…"
             else -> "${model.name} isn't answering, over Bluetooth or the internet. Trying again…"
         }
+        Status.Waiting -> "${model.name} is asking on $computer whether to let this phone in: choose Allow there."
         Status.Elsewhere -> "${model.name} is open on another device now."
+        is Status.TurnedAway -> turnedAway(model, status)
         // What to do is asked below; up here, what this is for.
         Status.ChooseComputer, Status.NeedsPermission, Status.BluetoothOff, Status.NoBluetooth ->
             "Once connected, ${model.name} walks about here as on your computer's screen. Tap to send her walking."
@@ -617,6 +625,25 @@ private fun scan(context: Context, found: (String) -> Unit, failed: () -> Unit) 
             .addOnFailureListener { failed() }
     } catch (e: RuntimeException) { // no Google Play services at all
         failed()
+    }
+}
+
+private fun turnedAway(model: TomoUi, status: Status.TurnedAway): String {
+    val computer = model.computerName.ifBlank { "the computer" }
+    return if (status.unanswered) "No one answered on $computer in time." else "$computer didn't let this phone in."
+}
+
+/** Not let in at the computer (or no one answered there): ask again with a tap. */
+@Composable
+private fun TurnedAway(model: TomoUi) {
+    val status = model.status as? Status.TurnedAway ?: return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(turnedAway(model, status), color = NoteGrey, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Button(onClick = model::askAgain, colors = accented()) { Text("Ask again") }
     }
 }
 

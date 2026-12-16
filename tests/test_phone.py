@@ -304,17 +304,6 @@ def test_windows_python_has_bluetooth_sockets_and_a_computer_without_a_radio_is_
 # ---- the body's side: her picture for the phone, drawn as the body draws her ---------------------
 
 
-@pytest.fixture(scope="module")
-def gl():
-    moderngl = pytest.importorskip("moderngl")
-    try:
-        ctx = moderngl.create_standalone_context(backend="egl")
-    except Exception as e:  # noqa: BLE001 - no EGL (the runners): nothing to draw with
-        pytest.skip(f"no OpenGL without a window here ({e})")
-    yield ctx
-    ctx.release()
-
-
 class FakeLink:
     def __init__(self) -> None:
         self.where = self.look = None

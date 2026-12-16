@@ -11,7 +11,9 @@ Bluetooth стига до другия край на стаята; тази вр
 QR код. С нея приложението за телефона (47-android) и всеки браузър стигат
 до Tomo и правят същото, което телефонът прави през Bluetooth: чатът,
 снимките, малката Tomo, разходката, нов чат, скриване. Връзката е затворена,
-докато потребителят не я поиска.
+докато потребителят не я поиска. Връзката сама не стига: ново устройство
+влиза само ако човекът пред компютъра го пусне (Allow / Deny, с „Remember
+my choice“ — 49-tomo.devices и 50-tomo.body.asking).
 
 2. КАК РАБОТИ
 Remote (едно за цялото приложение; създава го __main__) — отваря и затваря
@@ -22,10 +24,17 @@ Remote (едно за цялото приложение; създава го __m
     временния) и Tunnel;
   - stop(): спира тунела и сървъра; свързаният през интернет получава
     bye {reason: "closed"}, а телефонът през Bluetooth — remote {link: null};
+    отговорите за браузъри се забравят (devices.moved(None));
   - renew(): нов ключ (/link new) — старата връзка спира да работи, а който
     е дошъл с нея, се изключва; адресът остава;
   - state() → State(on, link, problem, retry_in); watch(callback) — slash.py
-    научава така кога връзката е готова и я показва в чата.
+    научава така кога връзката е готова и я показва в чата;
+  - devices — Devices(<данни>/devices.json) (49-tomo.devices); когато
+    адресът се смени, devices.moved(адресът): браузърът на нов адрес е ново
+    устройство;
+  - forget(choices) — /link forget: devices.forget и изключване на такова
+    устройство, ако е свързано (phone.Link.drop(INTERNET, "denied",
+    device=…)).
 
 Server — websockets (синхронният сървър, с ping на 20 s), само на
 127.0.0.1:
@@ -34,12 +43,24 @@ Server — websockets (синхронният сървър, с ping на 20 s), 
     същия адрес, нищо вградено отвън; всичко друго → 404;
   - "/link" → WebSocket. handshake(): 16 байта нонс от клиента, 16 от
     сървъра, session_keys() (HKDF-SHA256) → ключ за всяка посока; първото
-    съобщение трябва да се отвори и да е hello, иначе close(4401). Тогава
-    Channel (сокет, който запечатва и отваря — Sealer, Opener) отива в
-    phone.Link.attach(channel, "internet <IP>", INTERNET) — оттам нататък
-    това е телефон като всеки друг;
+    съобщение трябва да се отвори и да е hello, иначе close(4401); hello
+    без валиден device_id (Device.from_hello → None) — close(4426,
+    NO_DEVICE_ID). Тогава handle() пита кой е: devices.choice(device) —
+    пуснат → нататък; отказан → bye {reason: "denied"}; непознат → ask():
+    devices.ask(device, IP) (None — вече чакат MAX_ASKING = 3 → close(1013)),
+    запечатано {"type": "waiting"}, и чакане (Channel.poll на POLL_SECS =
+    0,25 s; на ping — pong, друго се пропуска) до отговора от прозорчето,
+    до ASK_SECS = 120 s (→ bye unanswered), до нов ключ или затваряне
+    (→ bye closed), докато устройството си отиде или пита отново от друга
+    връзка (→ bye elsewhere). IP е заглавието Cf-Connecting-Ip от
+    Cloudflare, само със знаците на IP адрес (до 45). Пуснатият Channel
+    (сокет, който запечатва и отваря — Sealer, Opener) отива в
+    phone.Link.attach(channel, "internet <IP>", INTERNET, device.key) —
+    оттам нататък това е телефон като всеки друг;
   - до MAX_HANDSHAKES = 8 връзки наведнъж показват ключа, всяка за
-    HANDSHAKE_SECS = 15 s и с първо съобщение до HELLO_LIMIT = 16 KB.
+    HANDSHAKE_SECS = 15 s и с първо съобщение до HELLO_LIMIT = 16 KB;
+  - rekey() и close() казват на чакащите (waiting) bye {reason: "closed"},
+    преди да ги затворят.
 
 Криптирането („tomo link 1“):
   - HKDF-SHA256 (RFC 5869): ikm — ключът, salt — нонсът на клиента и после
@@ -83,7 +104,11 @@ remote.html — страницата: една HTML страница без въ
   - Web Crypto: HKDF, AES-GCM — същото като Sealer и Opener;
   - Link: свързване, наново при прекъсване (с нарастващо изчакване), 4401 →
     „This link doesn't work any more“, bye elsewhere → „Use here“, bye
-    closed → връзката е затворена или сменена;
+    closed → връзката е затворена или сменена; waiting → „Waiting to be let
+    in…“, bye denied / unanswered → казва го и „Ask again“;
+  - deviceId(): номерът на браузъра — 32 случайни байта (crypto.
+    getRandomValues), base64url, в localStorage „tomo-device“; hello {device,
+    device_id, kind: "browser", version};
   - чатът, сцената с малката Tomo (до 42% от височината на екрана),
     докосване → walk, менюто ⋮ (New chat, Hide at the side, а на Android —
     Open in Tomo's app: intent://link?l=…), снимки (до 4, смалени до
@@ -95,59 +120,76 @@ remote.html — страницата: една HTML страница без въ
   Remote(link, data_dir, tools, chosen=None, program=None) — on, state(),
       watch(), start(), stop(), renew()
   State(on, link, problem, retry_in)
-  Server(link, key, port=0) — port, request(), handle(), handshake(),
-      rekey(key), close()
+  Server(link, key, devices, port=0) — port, request(), handle(), ask(),
+      handshake(), rekey(key), close(); waiting, closing
   Tunnel(port, program, config, told) — start(), stop()
   Sealer(key).seal(message) → [кадри]; Opener(key, limit).open(кадър) →
-      съобщение или None; Channel — recv(), sendall(), close()
+      съобщение или None; Channel — recv(), poll(timeout), sendall(),
+      close()
+  kind_of(message), farewell(channel, reason) — bye с причината и
+      затваряне
   make_key(), make_link(address, key), parse_link(link), hkdf(),
   session_keys(), counted(), page(), page_policy(), respond(),
   program_name(), download(), cloudflared(), trouble(), plainly(), spawn(),
   tie_to_tomo(), untie(), answers(), end(), qr_picture()
   INFO = b"tomo link 1", KEY_BYTES = 32, NONCE_BYTES = 16, CHUNK = 64 KB,
   HELLO_LIMIT = 16 KB, HANDSHAKE_SECS = 15, MAX_HANDSHAKES = 8,
-  WRONG_KEY = 4401, RETRY_SECS, REACH_SECS = 90, REACH_EVERY = 2,
-  REFRESH_DAYS = 90
+  WRONG_KEY = 4401, NO_DEVICE_ID = 4426, POLL_SECS = 0,25, RETRY_SECS,
+  REACH_SECS = 90, REACH_EVERY = 2, REFRESH_DAYS = 90
 
 4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
-Използва: phone (Link.attach, set_remote, drop; INTERNET, LINE_LIMIT),
+Използва: phone (Link.attach, set_remote, drop; INTERNET, LINE_LIMIT, encode),
+devices (Device, Devices, Choice, ASK_SECS — кой влиза),
 websockets (сървърът), cryptography (AES-GCM), httpx (изтеглянето и
 проверката на адреса), segno (QR кодът), ctypes (job object в Windows).
 Използва се от: __main__ (създава Remote; при TOMO_REMOTE=true го отваря;
-накрая го затваря), brain → slash (/link, link_line, link_changed),
-config (remote, cloudflared, tools_dir).
+накрая го затваря; дава remote.devices на тялото — за прозорчето),
+brain → slash (/link, link_line, link_changed, /link devices, /link
+forget), config (remote, cloudflared, tools_dir).
 Другите краища на протокола: remote.html (браузърът) и
 android/…/InternetConnection.kt, Seal.kt, InternetLink.kt (приложението).
 
 5. ТЕСТОВЕ
-tests/test_remote.py (23; cloudflared е подменен със скрипт, който пише
-същите редове): криптирането — векторите, общи със страницата и
+tests/test_remote.py (36; cloudflared е подменен със скрипт, който пише
+същите редове; на прозорчето отговаря самият тест — let_in): криптирането — векторите, общи със страницата и
 приложението (KEY = bytes(range(32)), нонсовете 0x20…/0x30…, запечатаният
 hello), дълъг ред на части, чуждото не се отваря; връзката и ключът след #;
 страницата и политиката ѝ (и от CRLF checkout); телефон с ключа и без него
 (4401, а свързаният остава); поемането на връзката; новият ключ изключва
 стария; телефонът през Bluetooth получава връзката; какво казва cloudflared;
 опитите отново; връзката се дава, щом адресът отговаря (или с бележка);
-откъде е cloudflared; в Windows — job object; /link on, off, new; QR кодът.
-tests/test_remote_page.py (7) — страницата в истински Chromium (Playwright),
+откъде е cloudflared; в Windows — job object; /link on, off, new; QR кодът;
+кой влиза: waiting и запомненото, Deny със и без отметката, Allow без нея
+(до затварянето), unanswered, устройство, което си отива, същото
+устройство от друга връзка, MAX_ASKING (1013), чакащите при нов ключ и
+затваряне, 4426, двойникът (и с невидими знаци), браузърът — докато
+адресът е същият, номерът и името, /link devices и /link forget.
+tests/test_remote_page.py (9) — страницата в истински Chromium (Playwright),
 срещу истинския Server: криптирането в JavaScript, целият разговор, грешен
-ключ, „Use here“, новата връзка, прекъсване, затваряне — без грешки в
-конзолата. Без Playwright се прескачат.
+ключ, „Use here“, новата връзка, прекъсване, затваряне, чакането да я
+пуснат и „Ask again“ — без грешки в конзолата. Без Playwright се
+прескачат.
 tests/test_remote_live.py (3, само с TOMO_LIVE_TUNNEL=1) — през истински
-тунел на Cloudflare: телефон, браузър и новата връзка, която спира старата.
+тунел на Cloudflare: телефон (и waiting, и IP адресът от Cloudflare),
+браузър и новата връзка, която спира старата.
 tests/echo_tomo.py — заместник на Tomo (Server + phone.Link, тестовият ключ,
-отговор „You said: …“) за тестовете на приложението; с --tunnel — и през
-Cloudflare. CI пуска всичко това (39-инсталиране-и-CI).
+отговор „You said: …“) за тестовете на приложението; пуска всяко
+устройство, освен ако името му завършва на „(turn away)“; с --tunnel — и
+през Cloudflare. CI пуска всичко това (39-инсталиране-и-CI).
 
 6. ЗА ЕКИПА
 - Протоколът на криптирането е на три места: тук, в remote.html и в
   android/…/Seal.kt и InternetConnection.kt. Промяна → и на трите места, и
   нова стойност в info (b"tomo link 2"), за да не се разбират погрешно
   старите и новите краища; векторите в тестовете — и на трите места.
-- Никога не записвайте ключа или цялата връзка в журнала: в tomo.log отива
-  само адресът.
+- Никога не записвайте ключа, цялата връзка или номера на устройство в
+  журнала: в tomo.log отиват само адресът на връзката, името на
+  устройството и IP адресът му.
 - Нищо, дошло през интернет, не е по-доверено от чата: минава през същия
-  модел и същите защити на командите. Връзката е като парола.
+  модел и същите защити на командите. Връзката е като парола, а
+  устройството влиза само ако го пуснат от компютъра.
+- Ново поле в hello или нова причина за bye → и в Protocol.kt, и в
+  remote.html (и в тестовете на трите места).
 - Сървърът е само на 127.0.0.1 — не го пускайте на 0.0.0.0: до него трябва
   да се стига само през тунела.
 - Временните тунели на Cloudflare нямат гаранции, а машините на GitHub

@@ -3,6 +3,7 @@ package dev.tomo.phone
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 
@@ -14,10 +15,27 @@ import java.util.UUID
 object Protocol {
     const val VERSION = 1
     val SERVICE_UUID: UUID = UUID.fromString("5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93")
+    private val DEVICE_ID = Regex("[A-Za-z0-9_-]{43}")
+
+    /**
+     * This phone's own ID for Tomo: 32 random bytes, base64url — made once and
+     * kept, so the computer knows the phone again once it has let it in
+     * (tomo/devices.py). It's sent sealed, over the internet link.
+     */
+    fun newDeviceId(random: SecureRandom = SecureRandom()): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
+
+    fun isDeviceId(text: String?): Boolean = text != null && DEVICE_ID.matches(text)
 
     // ---- what the phone sends ----
 
-    fun hello(device: String) = message("hello") { put("device", device); put("version", VERSION) }
+    /** The first message: the phone's name and its own ID ([newDeviceId]). */
+    fun hello(device: String, id: String) = message("hello") {
+        put("device", device)
+        put("device_id", id)
+        put("kind", "app")
+        put("version", VERSION)
+    }
 
     /** A message for Tomo, with pictures (JPEG, base64). */
     fun say(text: String, pictures: List<String>) = message("say") {
@@ -64,6 +82,7 @@ object Protocol {
             "picture" -> Incoming.Picture(o.optString("id"), bytes(o, "image"))
             "remote" -> Incoming.Remote(if (o.isNull("link")) null else o.optString("link").ifBlank { null })
             "pong" -> Incoming.Pong
+            "waiting" -> Incoming.Waiting
             "bye" -> Incoming.Bye(o.optString("reason").ifBlank { null })
             else -> null
         }
@@ -123,15 +142,21 @@ sealed interface Incoming {
     data class Remote(val link: String?) : Incoming
     data object Pong : Incoming
 
+    /** Over the internet link, before [Hello]: Tomo is asking whoever is at the computer to let this phone in. */
+    data object Waiting : Incoming
+
     /**
      * The link ends. [reason]: [ELSEWHERE], another phone or browser took
      * over; [CLOSED], the internet link was closed or made anew on the
-     * computer; null, Tomo is closing.
+     * computer; [DENIED], the phone wasn't let in; [UNANSWERED], no one
+     * answered at the computer in time; null, Tomo is closing.
      */
     data class Bye(val reason: String?) : Incoming {
         companion object {
             const val ELSEWHERE = "elsewhere"
             const val CLOSED = "closed"
+            const val DENIED = "denied"
+            const val UNANSWERED = "unanswered"
         }
     }
 }

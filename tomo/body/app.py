@@ -15,8 +15,9 @@ physics, the pose, the drawing.
 5. place her on screen — or, during a health round, big in the middle as
    the user's mirror — then pose her bones and face and swing her hair;
 6. draw her — and, a few times a second, small for the phone — then the
-   interface (chat, lock screen card), and give the pointer the shape it
-   asks for (an I-beam over text);
+   interface (chat, lock screen card, and over everything the box asking
+   to let a device in through the internet link: asking.py), and give the
+   pointer the shape it asks for (an I-beam over text);
 7. show the frame: at the display's rate while anything moves, 24 a second
    at rest.
 """
@@ -37,10 +38,12 @@ from imgui_bundle import imgui
 
 from .. import events
 from ..brain import BrainHandle
+from ..devices import Devices
 from ..events import SetHidden, Shutdown
 from ..phone import LOOK_PX, LOOK_SCALE, Link
 from . import vrm
 from .animation import Animator, Rig, animate_face, pose_body
+from .asking import Asking
 from .chat import ChatState, Phase
 from .control import Control, panic_pressed_anywhere
 from .mathx import IDENTITY, Quat, Vec2, compose, qmul, qslerp, qaxis
@@ -180,9 +183,10 @@ class Frame:
 
 
 class App:
-    def __init__(self, brain: BrainHandle, phone: Link | None = None) -> None:
+    def __init__(self, brain: BrainHandle, phone: Link | None = None, devices: Devices | None = None) -> None:
         self.brain = brain
         self.phone = phone  # the link to the phone app (None: off)
+        self.asking = Asking(devices)  # devices asking to be let in through the internet link
         self.small: moderngl.Framebuffer | None = None  # where she's drawn for the phone
         self.session = Session.detect()
         self.session.log_notes()
@@ -408,6 +412,8 @@ class App:
             busy |= not self.loco.at_rest()
         if not locked:
             click = frame_input.presses[-1] if frame_input.presses else None
+            if click is not None and self.asking.over(click.x, click.y):
+                click = None  # an answer to the box, not a click away from the chat
             self.chat.dismiss(frame_input.escape, (click.x, click.y) if click else None,
                               c.screen_rect if c else None, width, height)
             self.pictures(frame_input)
@@ -460,6 +466,7 @@ class App:
                 self.running = False
             self.draw_her_menu()
         self.workout.draw(self.ui, width)
+        self.asking.draw(self.ui, width)
         self.ui.end()
 
         self.window.set_pointer(POINTERS.get(imgui.get_mouse_cursor()))
@@ -592,11 +599,14 @@ class App:
         return True
 
     def wants_mouse(self, width: float, height: float) -> bool:
-        """Whether the pointer is over something of Tomo's (her, the chat) —
-        or she's held, or a round has the screen."""
+        """Whether the pointer is over something of Tomo's (her, the chat,
+        the box asking to let a device in) — or she's held, or a round has
+        the screen."""
         if self.workout.locked or self.grab.pressed_at is not None or self.ui.wants_mouse():
             return True
         x, y = self.window.cursor()
+        if self.asking.over(x, y):
+            return True
         c = self.character
         if c is not None and c.screen_rect is not None:
             r = c.screen_rect

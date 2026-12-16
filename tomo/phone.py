@@ -38,11 +38,17 @@ each). The computer sends:
   a phone on Bluetooth only, so it can carry on from anywhere;
 * ``pong``; ``bye`` {reason} — the link ends: ``elsewhere`` (another phone
   or browser took over: don't take it back unasked), ``closed`` (the
-  internet link was closed or made anew), or none (Tomo is closing).
+  internet link was closed or made anew), or none (Tomo is closing);
+* over the internet link only, before ``hello`` (remote.py, devices.py):
+  ``waiting`` — the device is new here, and Tomo is asking whoever is at the
+  computer to let it in; ``bye`` {reason: ``denied``} — it's turned away
+  (don't ask again unasked), or ``unanswered`` — no one answered in time.
 
-The phone sends ``hello`` {device, version}; ``say`` {text, pictures:
-[JPEG, base64…]}; ``walk`` {x} — 0 the left of the screen … 1 the right;
-``new_chat``; ``hide`` {on}; ``picture`` {id}; ``ping``.
+The phone sends ``hello`` {device — its name, device_id — its own ID (base64url,
+made once on the device: devices.py), kind — "app" or "browser", version};
+``say`` {text, pictures: [JPEG, base64…]}; ``walk`` {x} — 0 the left of the
+screen … 1 the right; ``new_chat``; ``hide`` {on}; ``picture`` {id};
+``ping``.
 
 The body (body/app.py) owns the link: each frame it passes on the brain's
 events (:meth:`Link.observe`), acts on what the phone asked for
@@ -215,6 +221,7 @@ class Phone:
     sock: socket.socket
     address: str
     via: str = BLUETOOTH  # or INTERNET
+    device: str = ""  # over the internet link: the device's key (devices.Device.key)
     name: str = ""
     lock: threading.Condition = field(default_factory=threading.Condition)
     outgoing: deque = field(default_factory=deque)  # (type, encoded line), in order
@@ -361,12 +368,15 @@ class Link:
             if self.phone is not None and self.phone.via == BLUETOOTH:
                 self.phone.send({"type": "remote", "link": link})
 
-    def drop(self, via: str, reason: str = "closed") -> None:
+    def drop(self, via: str, reason: str = "closed", device: str | None = None) -> None:
         """Let go of the phone in use if it came this way (the internet link
-        is closing, or its key has changed)."""
+        is closing, or its key has changed) — and, given ``device``, only if
+        it's that device (it's no longer let in)."""
         with self.lock:
-            phone = self.phone if self.phone is not None and self.phone.via == via else None
-            if phone is not None:
+            phone = self.phone
+            if phone is None or phone.via != via or (device is not None and phone.device != device):
+                phone = None
+            else:
                 self.phone = None
         if phone is not None:
             say_bye(phone, reason)
@@ -438,11 +448,12 @@ class Link:
                 self.listener = None
                 listener.close()
 
-    def attach(self, sock, address: str, via: str = BLUETOOTH) -> None:
+    def attach(self, sock, address: str, via: str = BLUETOOTH, device: str = "") -> None:
         """A phone connected (``sock``: a socket, or anything that reads and
-        writes like one): it takes over from the last one, which is told so,
-        and is shown the chat as it is."""
-        phone = Phone(sock, address, via)
+        writes like one; ``device``: which, over the internet link): it takes
+        over from the last one, which is told so, and is shown the chat as it
+        is."""
+        phone = Phone(sock, address, via, device)
         with self.lock:
             old, self.phone = self.phone, phone
             phone.send({"type": "hello", "app": "tomo", "version": VERSION, "name": self.name,

@@ -29,6 +29,14 @@
                              бележката с връзката идва сама, щом е
   /link off                  затваря я: до Tomo не се стига от интернет
   /link new                  нов ключ: старата връзка спира да работи
+  /link devices              устройствата, на които е отговорено в
+                             прозорчето (49-tomo.devices), номерирани:
+                             пуснато или отказано, докога (запомнено / до
+                             затварянето на Tomo / докато адресът е същият)
+                             и кога е идвало за последно
+  /link forget <№|all>       забравя отговора за устройство: следващия път
+                             Tomo пита отново, а ако е свързано сега, се
+                             изключва
 
 3. КАК РАБОТИ
 Мозъкът (brain.py) вижда, че съобщението започва с „/“, показва го в чата
@@ -43,7 +51,9 @@ Tomo.
 link_line(state) казва в бележка каква е връзката. Ако е поискана, преди да
 е готова, link_changed(state) (Remote.watch, от нишката на тунела) показва
 бележката с връзката веднъж, щом тя се отвори. QR кодът е PNG от
-remote.qr_picture в <данни>/remote/.
+remote.qr_picture в <данни>/remote/. /link devices показва
+remote.devices.known() (devices_line), а /link forget вика
+remote.forget(избраните) — по номерата от /link devices.
 suggestions(text) — какво предлага чатът, докато се пише „/“: първо само
 трите команди (MAIN: /memory, /timer и /link); щом е написана команда и интервал —
 нейните редове, които започват с написаното; докато се пишат аргументите —
@@ -52,7 +62,8 @@ suggestions(text) — какво предлага чатът, докато се 
 4. ОСНОВНИ ЕЛЕМЕНТИ
   Command(fill, args, about), MAIN, COMMANDS, suggestions, is_command
   Slash(db, ui, ring, bulgarian, remote, pictures) — run, memory, forget,
-      timer, cancel, stop, link, link_line, link_changed
+      timer, cancel, stop, link, forget_devices, link_line, link_changed
+  devices_line(known), when(…) — /link devices и датите в него
   Timer, parse_timer, minutes, left
 
 5. ВРЪЗКИ
@@ -65,4 +76,5 @@ tests/test_slash.py — подсказките (първо двете коман
 всяка), таймерът (само цели минути от 1 до 15),
 /memory add, list и forget, таймерите (изтичане, списък, спиране, езикът,
 на който звучат, ограничението от 5). /link — в tests/test_remote.py
-(отваряне, показване, затваряне, нов ключ, без връзка, QR кодът).
+(отваряне, показване, затваряне, нов ключ, без връзка, QR кодът,
+/link devices и /link forget).

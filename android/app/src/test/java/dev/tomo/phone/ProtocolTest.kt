@@ -3,6 +3,7 @@ package dev.tomo.phone
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,6 +71,26 @@ class ProtocolTest {
         assertEquals(Incoming.Bye(null), Protocol.parse("""{"type":"bye"}"""))
         assertEquals(Incoming.Bye(Incoming.Bye.ELSEWHERE), Protocol.parse("""{"type":"bye","reason":"elsewhere"}"""))
         assertEquals(Incoming.Bye(Incoming.Bye.CLOSED), Protocol.parse("""{"type":"bye","reason":"closed"}"""))
+        assertEquals(Incoming.Bye(Incoming.Bye.DENIED), Protocol.parse("""{"type":"bye","reason":"denied"}"""))
+        assertEquals(Incoming.Bye(Incoming.Bye.UNANSWERED), Protocol.parse("""{"type":"bye","reason":"unanswered"}"""))
+    }
+
+    @Test
+    fun aNewPhoneWaitsToBeLetIn() {
+        assertEquals(Incoming.Waiting, Protocol.parse("""{"type":"waiting"}"""))
+    }
+
+    @Test
+    fun thePhonesOwnIdIsRandomAndUrlSafe() {
+        val ids = List(50) { Protocol.newDeviceId() }
+        assertEquals(50, ids.toSet().size)
+        for (id in ids) {
+            assertTrue(id, Protocol.isDeviceId(id))
+            assertEquals(32, Base64.getUrlDecoder().decode(id).size)
+        }
+        assertFalse(Protocol.isDeviceId(null))
+        assertFalse(Protocol.isDeviceId("too short"))
+        assertFalse(Protocol.isDeviceId(ids[0].dropLast(1) + "+"))
     }
 
     @Test
@@ -86,8 +107,11 @@ class ProtocolTest {
         assertEquals("my fridge", say.getString("text"))
         assertEquals("/9j/AAAA", say.getJSONArray("pictures").getString(0))
         assertEquals(0.25, JSONObject(Protocol.walk(0.25f)).getDouble("x"), 1e-6)
-        val hello = JSONObject(Protocol.hello("Pixel 8"))
+        val id = Protocol.newDeviceId()
+        val hello = JSONObject(Protocol.hello("Pixel 8", id))
         assertEquals("Pixel 8", hello.getString("device"))
+        assertEquals(id, hello.getString("device_id"))
+        assertEquals("app", hello.getString("kind"))
         assertEquals(Protocol.VERSION, hello.getInt("version"))
         assertTrue(JSONObject(Protocol.hide(true)).getBoolean("on"))
         assertEquals("new_chat", JSONObject(Protocol.newChat()).getString("type"))

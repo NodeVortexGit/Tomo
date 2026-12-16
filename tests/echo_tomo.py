@@ -1,7 +1,9 @@
 """A stand-in Tomo for the phone app's tests over the internet link
 (android/…/EchoTomoTest.kt): Tomo's own server for it (tomo/remote.py) on
 this computer, with the tests' key, in a chat that has a line already — and
-an answer to whatever is said: "You said: …".
+an answer to whatever is said: "You said: …". It lets in every device that
+asks (as whoever is at the computer would, not remembered), except one whose
+name ends in "(turn away)".
 
     python tests/echo_tomo.py [port] [--tunnel]      (port 8765 if not given)
 
@@ -28,6 +30,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tomo import phone, remote
+from tomo.devices import Devices
 from tomo.events import Chat, ChatLine, Role
 
 KEY = bytes(range(32))  # the tests' key (as in test_remote.py and the app's SealTest)
@@ -48,6 +51,17 @@ said = [""]
 printing = threading.Lock()
 current: list[str | None] = [None]  # the link given out last
 waiting: set[str] = set()
+
+
+def answering(devices: Devices) -> Devices:
+    """Whoever asks is let in at once — or turned away, if its name says so."""
+
+    def answer() -> None:
+        for request in devices.waiting():
+            devices.answer(request, not request.device.name.endswith("(turn away)"), False)
+
+    devices.watch(answer)
+    return devices
 
 
 def say(line: str) -> None:
@@ -102,13 +116,14 @@ def main() -> None:
     port = int(args[0]) if args else 8765
     link = phone.Link("Tomo", listen=None).start()
     link.observe(Chat(ChatLine(Role.USER, "I have cheese", at_ms=1_775_030_400_000)))
-    server = remote.Server(link, KEY, port=port)
+    server = remote.Server(link, KEY, answering(Devices()), port=port)
     print(f"echo Tomo on ws://127.0.0.1:{server.port}/link", flush=True)
     reach = None
     if tunnel:
         remote.make_key = lambda: KEY  # the tunnel's server takes the tests' key too
         folder = Path(tempfile.mkdtemp(prefix="echo-tomo-"))
         reach = remote.Remote(link, folder, folder / "bin")
+        answering(reach.devices)
         reach.watch(tell)
         reach.start()
     try:

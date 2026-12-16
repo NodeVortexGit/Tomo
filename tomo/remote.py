@@ -37,6 +37,13 @@ near the phone in use. How (:class:`Sealer`, :class:`Opener`):
    ``\\n``.
 4. The client's first message must be its ``hello``. A server that can't
    open it closes the WebSocket with code 4401, and that's all.
+5. The key isn't all: the device has to be let in too (devices.py). Its
+   hello carries its own ID; one known here is let in (or turned away) at
+   once, and about any other Tomo asks whoever is at the computer — Allow or
+   Deny — while the device is told it's ``waiting`` (pings are answered
+   meanwhile, and nothing else it sends goes anywhere). Turned away, it's
+   told ``bye`` {reason: ``denied``}; with no answer in ASK_SECS,
+   ``unanswered``.
 
 No nonce is used twice (new keys for each connection, a count within it),
 and a message replayed, reordered or from another connection doesn't open.
@@ -65,7 +72,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-from .phone import INTERNET, LINE_LIMIT, Link
+from .devices import ASK_SECS, Choice, Device, Devices
+from .phone import INTERNET, LINE_LIMIT, Link, encode
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +85,11 @@ HELLO_LIMIT = 16 * 1024  # the client's first message, at most
 HANDSHAKE_SECS = 15.0  # to show it has the key
 MAX_HANDSHAKES = 8  # connections still showing it, at once
 WRONG_KEY = 4401  # the close code for one that hasn't
+NO_DEVICE_ID = 4426  # …and for a hello without the device's own ID (an older app or page)
+POLL_SECS = 0.25  # while a device waits to be let in: how often the server looks for the answer
+# How it went, for a device that asked to be let in: the bye's reason, if it isn't.
+ALLOWED, DENIED, UNANSWERED, CLOSED, ELSEWHERE, BUSY, GONE = (
+    "allowed", "denied", "unanswered", "closed", "elsewhere", "busy", "gone")
 PAGE = Path(__file__).with_name("remote.html")
 
 RELEASES = "https://github.com/cloudflare/cloudflared/releases/latest/download/"
@@ -228,6 +241,27 @@ class Channel:
         self.close()
         return b""
 
+    def poll(self, timeout: float) -> bytes | None:
+        """While the device waits to be let in: a message from it, if one
+        comes within ``timeout`` seconds (None: none did). EOFError: it went."""
+        from websockets.exceptions import ConnectionClosed
+
+        try:
+            frame = self.ws.recv(timeout=timeout)
+        except TimeoutError:
+            return None
+        except ConnectionClosed as e:
+            self.close()
+            raise EOFError("the device went") from e
+        try:
+            if not isinstance(frame, bytes):
+                raise ValueError("a text message")
+            return self.opener.open(frame)
+        except Exception as e:  # noqa: BLE001 - doesn't open: not from the one with the key
+            log.info("internet link: a message that doesn't open (%s); closing", type(e).__name__)
+            self.close()
+            raise EOFError("a message that doesn't open") from e
+
     def sendall(self, data: bytes) -> None:
         from websockets.exceptions import ConnectionClosed
 
@@ -293,13 +327,17 @@ def respond(status: int, body: bytes, kind: str, policy: str = "default-src 'non
 class Server:
     """Where the tunnel leads: a web server on this computer only — the page
     at ``/``, the phone link at ``/link``. A connection that shows it has
-    ``key`` is handed to ``link`` (a browser or a phone, the same)."""
+    ``key``, from a device that ``devices`` lets in (asking whoever is at the
+    computer, if need be), is handed to ``link`` (a browser or a phone, the
+    same)."""
 
-    def __init__(self, link: Link, key: bytes, port: int = 0) -> None:
+    def __init__(self, link: Link, key: bytes, devices: Devices, port: int = 0) -> None:
         from websockets.sync.server import serve
 
-        self.link, self.key = link, key
+        self.link, self.key, self.devices = link, key, devices
         self.lock = threading.Lock()  # the key, and handing a connection over
+        self.closing = threading.Event()
+        self.waiting: set[Channel] = set()  # devices waiting to be let in
         self.handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
         self.page = page()
         self.policy = page_policy(self.page)
@@ -323,15 +361,72 @@ class Server:
             ws.close(1013, "busy")
             return
         try:
-            channel = self.handshake(ws)
+            shown = self.handshake(ws)
         finally:
             self.handshakes.release()
-        if channel is not None:
+        if shown is None:
+            return
+        channel, device, key = shown
+        who = (ws.request.headers.get("Cf-Connecting-Ip") if ws.request is not None else None) or ""
+        who = re.sub(r"[^0-9A-Fa-f:.]", "", who)[:45]  # an IP address (Cloudflare's word for it), and nothing else
+        allowed = self.devices.choice(device)
+        if allowed is None:
+            outcome = self.ask(channel, device, who, key)
+        else:
+            outcome = ALLOWED if allowed else DENIED
+            if not allowed:
+                log.info("internet link: %s (%s) is turned away, as remembered", device.name, device.what)
+        if outcome == ALLOWED:
+            with self.lock:
+                if self.key is key and not self.closing.is_set():
+                    self.link.attach(channel, f"internet {who}" if who else "internet", INTERNET, device.key)
+                else:
+                    outcome = CLOSED  # a new key, or closing, meanwhile
+        if outcome == ALLOWED:
             channel.closed.wait()  # its own threads (phone.Link's) read and write
+        elif outcome == BUSY:
+            channel.close(1013, "busy")
+        elif outcome == GONE:
+            channel.close()
+        else:
+            farewell(channel, outcome)
 
-    def handshake(self, ws) -> Channel | None:
-        """The connection shows it has the key (see the module's notes), and
-        is handed over; or it's turned away (None)."""
+    def ask(self, channel: Channel, device: Device, who: str, key: bytes) -> str:
+        """Asks whoever is at the computer to let the device in, telling it
+        to wait meanwhile: how it went (ALLOWED, or the bye's reason)."""
+        request = self.devices.ask(device, who)
+        if request is None:
+            log.info("internet link: %s has to try again later: others are waiting for an answer", device.name)
+            return BUSY
+        with self.lock:
+            self.waiting.add(channel)
+        try:
+            channel.sendall(encode({"type": "waiting"}))
+            deadline = time.monotonic() + ASK_SECS
+            while not request.done.is_set():
+                if self.key is not key or self.closing.is_set():
+                    return CLOSED
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    log.info("internet link: no one answered for %s", device.name)
+                    return UNANSWERED
+                message = channel.poll(min(left, POLL_SECS))
+                if message is not None and kind_of(message) == "ping":
+                    channel.sendall(encode({"type": "pong"}))  # anything else is dropped: it's not let in yet
+        except (EOFError, OSError):
+            return GONE
+        finally:
+            with self.lock:
+                self.waiting.discard(channel)
+            self.devices.withdraw(request)  # if it's still waiting
+        if request.replaced:
+            return ELSEWHERE
+        return ALLOWED if request.allow else DENIED
+
+    def handshake(self, ws) -> tuple[Channel, Device, bytes] | None:
+        """The connection shows it has the key (see the module's notes): it,
+        the device it's from, and the key it came with; or it's turned away
+        (None)."""
         key = self.key
         try:
             nonce = ws.recv(timeout=HANDSHAKE_SECS)
@@ -357,26 +452,53 @@ class Server:
             except Exception:  # noqa: BLE001, S110 - gone already
                 pass
             return None
+        device = Device.from_hello(hello)
+        if device is None:
+            log.info("internet link: turned away a device without an ID of its own (an older app or page?)")
+            try:
+                ws.close(NO_DEVICE_ID, "update Tomo's app")
+            except Exception:  # noqa: BLE001, S110 - gone already
+                pass
+            return None
         opener.limit = LINE_LIMIT
-        channel = Channel(ws, sealer, opener, first)
-        who = ws.request.headers.get("Cf-Connecting-Ip") if ws.request is not None else None
-        with self.lock:
-            if self.key is not key:  # a new key, meanwhile
-                channel.close(WRONG_KEY, "the link's key doesn't fit")
-                return None
-            self.link.attach(channel, f"internet {who}" if who else "internet", INTERNET)
-        return channel
+        return Channel(ws, sealer, opener, first), device, key
 
     def rekey(self, key: bytes) -> None:
-        """A new key: whoever came with the old one is let go."""
+        """A new key: whoever came with the old one is let go (and the ones
+        waiting to be let in are told so)."""
         with self.lock:
             self.key = key
+            waiting = list(self.waiting)
             self.link.drop(INTERNET)
+        for channel in waiting:
+            farewell(channel, CLOSED)
 
     def close(self) -> None:
         with self.lock:
+            self.closing.set()
+            waiting = list(self.waiting)
             self.link.drop(INTERNET)
+        for channel in waiting:
+            farewell(channel, CLOSED)
         self.server.shutdown()
+
+
+def kind_of(message: bytes) -> str | None:
+    """A message's type (None: it isn't a message of the protocol's)."""
+    try:
+        decoded = json.loads(message)
+    except ValueError:
+        return None
+    return decoded.get("type") if isinstance(decoded, dict) else None
+
+
+def farewell(channel: Channel, reason: str) -> None:
+    """Tell a device that isn't let in why (the reason of a ``bye``), and close."""
+    try:
+        channel.sendall(encode({"type": "bye", "reason": reason}))
+    except OSError:
+        pass
+    channel.close()
 
 
 # ---- cloudflared -------------------------------------------------------------------------------
@@ -666,11 +788,13 @@ class Remote:
     """Tomo's internet link: the server, the tunnel and the key, opened and
     closed as asked (slash.py's /link). ``link`` is the phone link the
     connections are handed to, and told the link for a phone on Bluetooth;
+    ``devices``, who may come (kept in ``devices.json`` in ``data_dir``);
     ``watch`` hears of each change."""
 
     def __init__(self, link: Link, data_dir: Path, tools: Path, chosen: Path | None = None,
                  program: Callable[[], list[str]] | None = None) -> None:
         self.link, self.data_dir = link, data_dir
+        self.devices = Devices(data_dir / "devices.json")
         self.program = program or (lambda: [str(cloudflared(tools, chosen))])
         self.lock = threading.RLock()
         self.server: Server | None = None
@@ -700,7 +824,7 @@ class Remote:
             if self.server is not None:
                 return
             self.key = make_key()
-            self.server = Server(self.link, self.key)
+            self.server = Server(self.link, self.key, self.devices)
             config = self.data_dir / "cloudflared.yml"  # Tomo's own: a user's own tunnel's settings stay out of it
             try:
                 config.write_text("no-autoupdate: true\n", encoding="utf-8")
@@ -721,6 +845,7 @@ class Remote:
             return
         tunnel.stop()
         server.close()
+        self.devices.moved(None)
         self.link.set_remote(None)
         log.info("the internet link is closed")
         self._tell()
@@ -748,8 +873,16 @@ class Remote:
             self.retry_at = time.monotonic() + wait if wait > 0 else 0.0
             link = self.state().link
         if moved:
+            self.devices.moved(address)
             self.link.set_remote(link)
         self._tell()
+
+    def forget(self, choices: list[Choice]) -> None:
+        """These devices are asked about again next time (devices.Choice):
+        one of them using Tomo now is let go."""
+        self.devices.forget(choices)
+        for choice in choices:
+            self.link.drop(INTERNET, "denied", device=choice.device.key)
 
     def _tell(self) -> None:
         state = self.state()

@@ -23,19 +23,22 @@ Tomo ходи така, както по работния плот: картин�
     Linux. Без Bluetooth — Unavailable и нов опит след RETRY_SECS = 60 s;
     Tomo работи и без телефон. Link(name, listen=None) не слуша за
     Bluetooth (TOMO_PHONE=false): телефоните идват само отвсякъде.
-  - attach(sock, address, via): нов телефон (или браузър) поема връзката от
-    стария, а старият получава bye {reason: "elsewhere"}. via е BLUETOOTH
-    или INTERNET — откъде е дошъл. Връзката отвсякъде вика attach() с
-    Channel (сокет, който криптира — remote.py), след като той покаже
-    ключа. Под заключването на Link новият получава hello, целия чат
+  - attach(sock, address, via, device=""): нов телефон (или браузър) поема
+    връзката от стария, а старият получава bye {reason: "elsewhere"}. via е
+    BLUETOOTH или INTERNET — откъде е дошъл; device — отпечатъкът на
+    номера му (49-tomo.devices; "" — през Bluetooth). Връзката отвсякъде
+    вика attach() с Channel (сокет, който криптира — remote.py), след като
+    той покаже ключа и човекът пред компютъра го пусне. Под заключването на Link новият получава hello, целия чат
     (transcript), черновата, thinking и hidden — така нищо не се разминава
     с това, което идва след тях; телефон през Bluetooth получава и remote
     {link}, ако връзката отвсякъде е отворена.
   - set_remote(link): връзката отвсякъде се е сменила (None — затворена).
     Пази се и се праща на телефона през Bluetooth (remote {link}) — така той
     продължава отвсякъде, щом излезе от обхвата.
-  - drop(via, reason="closed"): пуска телефона, ако е дошъл по този път
-    (връзката отвсякъде се затваря или ключът ѝ е сменен), с bye {reason}.
+  - drop(via, reason="closed", device=None): пуска телефона, ако е дошъл по
+    този път (връзката отвсякъде се затваря или ключът ѝ е сменен), с bye
+    {reason}; с device — само ако е това устройство (/link forget го
+    изключва с bye {reason: "denied"}).
   - За всеки телефон — две нишки: tomo-phone-in чете (Lines: по един JSON
     обект на ред; ред над LINE_LIMIT = 24 MB се пропуска), tomo-phone-out
     пише (първо опашката, после where, после look).
@@ -88,18 +91,21 @@ BYE_SECS = 0,5 s телефонът да го получи и затваря (sa
   компютър → телефон: hello {app, version, name, computer}, transcript
     {lines}, line {role, text, at, pictures}, draft {text}, thinking {on},
     hidden {on}, where {x, y, size, aspect}, look {image}, picture {id,
-    image}, remote {link} (само през Bluetooth), pong, bye {reason:
-    elsewhere | closed | без}
-  телефон → компютър: hello {device, version}, say {text, pictures}, walk
-    {x}, new_chat, hide {on}, picture {id}, ping
+    image}, remote {link} (само през Bluetooth), pong, waiting (само през
+    интернет: устройството чака да го пуснат — 48-tomo.remote), bye
+    {reason: elsewhere | closed | denied | unanswered | без}
+  телефон → компютър: hello {device, device_id, kind, version} (device_id и
+    kind се гледат само през интернет), say {text, pictures}, walk {x}, new_chat,
+    hide {on}, picture {id}, ping
 Подробно — в началото на phone.py и в docs/archive.md (раздел 6.4).
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
   Link(name, listen=…) — start(), observe(event), commands(),
       wants_look(now), send_look(...), send_where(...), attach(sock,
-      address, via), set_remote(link), drop(via, reason), close()
-  Phone — свързаният телефон: сокет, адрес, via, име, опашка за писане,
-      where, look
+      address, via, device), set_remote(link), drop(via, reason, device),
+      close()
+  Phone — свързаният телефон: сокет, адрес, via, device, име, опашка за
+      писане, where, look
   say_bye(phone, reason); BLUETOOTH, INTERNET; BYE_SECS = 0,5
   bluetooth(name) → слушател; WindowsListener, WindowsService,
       windows_structs(), BluezListener, TcpListener; Unavailable

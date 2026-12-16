@@ -91,7 +91,7 @@ class InternetConnectionTest {
         val c = InternetConnection.open(url(), key)
         val got = Channel<Incoming>(Channel.UNLIMITED)
         val running = launch(Dispatchers.IO) { c.run { got.send(it) } }
-        c.send(Protocol.hello("test"))
+        c.send(Protocol.hello("test", Protocol.newDeviceId()))
         val hello = withTimeout(5_000) { got.receive() } as Incoming.Hello
         assertEquals("Tomo" to "DESKTOP-7Q2M", hello.name to hello.computer)
         assertEquals("hello", JSONObject(tomo.heard.poll(5, TimeUnit.SECONDS)!!).getString("type"))
@@ -112,7 +112,7 @@ class InternetConnectionTest {
     fun aKeyThatDoesntFitIsAStaleLink() = runBlocking {
         server.enqueue(MockResponse().withWebSocketUpgrade(FakeTomo(ByteArray(32) { 1 })))
         val c = InternetConnection.open(url(), key) // the nonces go either way…
-        c.send(Protocol.hello("test")) // …but the hello doesn't open there
+        c.send(Protocol.hello("test", Protocol.newDeviceId())) // …but the hello doesn't open there
         val error = runCatching { withTimeout(5_000) { c.run { } } }.exceptionOrNull()
         assertTrue("$error", error is StaleLink)
     }

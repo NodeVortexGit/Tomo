@@ -138,7 +138,8 @@ TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
               (tests/echo_tomo.py, с Python 3.12, websockets и
               cryptography), после тестовете на приложението с
               TOMO_ECHO=ws://127.0.0.1:8765/link (проверява, че
-              EchoTomoTest не е прескочен) и подписания APK (./gradlew
+              EchoTomoTest не е прескочен — и четирите му теста, и
+              отказът) и подписания APK (./gradlew
               testDebugUnitTest assembleRelease); качва Tomo-phone.apk като
               артефакт и при етикет v* го прикача към изданието.
   android-tunnel — на ubuntu-24.04: echo_tomo.py --tunnel отваря тунел на

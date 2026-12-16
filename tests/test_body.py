@@ -1,5 +1,6 @@
 """The body's parts that need no window: the model, the rig and the mirror,
-the lock screen's geometry, the chat's state machine, control, the session."""
+the lock screen's geometry, the chat's state machine, control, the session —
+and the box asking to let a device in, drawn without one where OpenGL can."""
 
 import math
 import time
@@ -713,3 +714,66 @@ def test_scrolling_up_from_the_bottom_stops_the_transcript_following_its_end():
     assert still_at_end(False, 799.0, 470.0, 800.0)
     # The window made taller pulls the bottom up to where it is: still following.
     assert still_at_end(True, 300.0, 500.0, 300.0)
+
+
+# ---- the box asking to let a device in (asking.py) ----------------------------------------------
+
+
+def test_the_box_lets_a_device_in_or_turns_it_away_as_clicked(gl, monkeypatch):
+    import base64
+    import os
+
+    from imgui_bundle import imgui
+
+    from tomo.body import asking as asking_module
+    from tomo.body.asking import Asking
+    from tomo.body.ui import Ui
+    from tomo.devices import Device, Devices
+
+    def device(name: str, kind: str = "app") -> Device:
+        return Device.from_hello({"device_id": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="),
+                                  "device": name, "kind": kind})
+
+    ui = Ui(gl)
+    io = imgui.get_io()
+    devices = Devices()
+    asking = Asking(devices)
+    target = gl.simple_framebuffer((800, 600), components=4)
+
+    def frame() -> None:
+        target.use()
+        ui.begin(800.0, 600.0, 1.0, 1 / 60)
+        asking.draw(ui, 800.0)
+        ui.end(target)
+
+    def click(name: str) -> None:
+        x0, y0, x1, y1 = asking.places[name]
+        io.add_mouse_pos_event((x0 + x1) / 2, (y0 + y1) / 2)
+        frame()
+        io.add_mouse_button_event(0, True)
+        frame()
+        io.add_mouse_button_event(0, False)
+        frame()
+
+    frame()
+    assert asking.rect is None, "nothing asked: no box"
+    mine = devices.ask(device("Pixel 8"), "93.152.10.4")
+    theirs = devices.ask(device("Chrome on Android", "browser"))
+    for _ in range(3):  # a new window takes a frame or two to find its size
+        frame()
+    x0, y0, x1, y1 = asking.rect
+    assert (x0 + x1) / 2 == 400.0 and y0 > 0 and y1 - y0 > 100, "at the top, in the middle"
+    assert asking.over(400.0, y0 + 10) and not asking.over(400.0, y1 + 10)
+    click("allow")
+    assert not mine.done.is_set(), "just shown: a click meant for something else doesn't answer it"
+    monkeypatch.setattr(asking_module, "ARM_SECS", 0.0)
+    click("remember")
+    click("allow")
+    assert mine.done.is_set() and mine.allow is True
+    assert [(c.device.name, c.allow, c.remembered) for c in devices.known()] == [("Pixel 8", True, True)]
+    frame()  # the next one: a browser's box, with a note more
+    click("deny")  # not ticked
+    assert theirs.allow is False and devices.waiting() == []
+    assert devices.choice(theirs.device) is None, "turned away just this once: it may ask again"
+    frame()
+    assert asking.rect is None and asking.remember == {}

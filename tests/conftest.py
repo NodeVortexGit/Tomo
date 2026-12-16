@@ -7,6 +7,19 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+@pytest.fixture(scope="session")
+def gl():
+    """OpenGL without a window, to draw as the body does (skipped where
+    there's none: the CI's runners)."""
+    moderngl = pytest.importorskip("moderngl")
+    try:
+        ctx = moderngl.create_standalone_context(backend="egl")
+    except Exception as e:  # noqa: BLE001 - no EGL: nothing to draw with
+        pytest.skip(f"no OpenGL without a window here ({e})")
+    yield ctx
+    ctx.release()
+
+
 @pytest.fixture
 def mouse(monkeypatch):
     """The real cursor, clicks and keys, recorded instead (tomo.hands); glides at once."""

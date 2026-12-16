@@ -54,7 +54,9 @@
   6) поза и лице (pose_body, animate_face), световните матрици
      (skeleton.update), пружинните кости (springs.simulate);
   7) рисуване: изчистване (прозрачно или тъмният фон на заключването),
-     персонажът, после интерфейсът (чат, карта на серията). Между тях, ако
+     персонажът, после интерфейсът (чат, карта на серията и над всичко —
+     прозорчето Allow / Deny за ново устройство: asking.draw, виж
+     50-tomo.body.asking). Между тях, ако
      има телефон, to_phone(): всеки кадър send_where — къде е средата ѝ
      (middle_of, като стои — да не се люлее с ръцете) и колко е голяма
      спрямо екрана (phone.py праща само промяната, до 10 пъти в секунда);
@@ -69,7 +71,9 @@
      секунда.
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
-  App(brain, phone=None) — .run(), .frame(dt), .dispatch(event), .load(path),
+  App(brain, phone=None, devices=None) — devices: remote.devices, за
+               прозорчето (None — без връзка отвсякъде);
+               .run(), .frame(dt), .dispatch(event), .load(path),
                .finish_loading(), .pictures(), .pointer(), .place(),
                .wants_mouse(), .from_phone(), .to_phone(c, arena)
   Character — моделът на екрана (път, vrm, скелет, rig, пружини, GPU данни,
@@ -90,7 +94,9 @@
 
 4. ВРЪЗКИ
 Използва почти всички модули на тялото и brain.BrainHandle, events, phone
-(Link, LOOK_PX, LOOK_SCALE).
+(Link, LOOK_PX, LOOK_SCALE), asking (прозорчето; Devices от devices.py).
+Кликване върху прозорчето не затваря чата, а мишката над него е на Tomo
+(wants_mouse).
 Използва се от: __main__.
 
 5. ТЕСТОВЕ

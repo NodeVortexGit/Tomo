@@ -17,7 +17,8 @@ import kotlin.random.Random
 /**
  * The app's end of the internet link against Tomo's own, in Python: a
  * stand-in Tomo (tests/echo_tomo.py) at TOMO_ECHO — ws://127.0.0.1:8765/link —
- * which CI starts for these. Skipped without it.
+ * which CI starts for these. Skipped without it. It lets every device in as
+ * whoever is at the computer would, but one named "… (turn away)".
  */
 class EchoTomoTest {
     private val socket = System.getenv("TOMO_ECHO").orEmpty()
@@ -30,11 +31,14 @@ class EchoTomoTest {
 
     private class Running(val connection: Connection, val got: Channel<Incoming>)
 
-    private suspend fun CoroutineScope.connect(key: ByteArray = this@EchoTomoTest.key): Running {
+    private suspend fun CoroutineScope.connect(
+        key: ByteArray = this@EchoTomoTest.key,
+        name: String = "Kotlin test",
+    ): Running {
         val c = InternetConnection.open(socket, key)
         val got = Channel<Incoming>(Channel.UNLIMITED)
         launch(Dispatchers.IO) { runCatching { c.run { got.send(it) } }.onFailure { got.close(it) } }
-        c.send(Protocol.hello("Kotlin test"))
+        c.send(Protocol.hello(name, Protocol.newDeviceId()))
         return Running(c, got)
     }
 
@@ -48,6 +52,7 @@ class EchoTomoTest {
     @Test(timeout = 60_000)
     fun theAppTalksWithTomoOnTheComputer() = runBlocking {
         val tomo = connect()
+        tomo.next<Incoming.Waiting>() // a new phone: asked about first, then let in
         assertEquals("Tomo", tomo.next<Incoming.Hello>().name)
         assertEquals("I have cheese", tomo.next<Incoming.Transcript>().lines.first().text)
         val picture = Random.nextBytes(300_000) // a few of the seal's pieces, once in base64
@@ -61,9 +66,16 @@ class EchoTomoTest {
     @Test(timeout = 60_000)
     fun aKeyThatDoesntFitIsTurnedAway() = runBlocking {
         val c = InternetConnection.open(socket, ByteArray(32))
-        c.send(Protocol.hello("Kotlin test"))
+        c.send(Protocol.hello("Kotlin test", Protocol.newDeviceId()))
         val error = runCatching { withTimeout(10_000) { c.run { } } }.exceptionOrNull()
         assertTrue("$error", error is StaleLink)
+    }
+
+    @Test(timeout = 60_000)
+    fun aPhoneTheComputerTurnsAwayIsToldSo() = runBlocking {
+        val tomo = connect(name = "Kotlin test (turn away)")
+        assertEquals(Incoming.Bye(Incoming.Bye.DENIED), tomo.next<Incoming.Bye>())
+        tomo.connection.close()
     }
 
     @Test(timeout = 60_000)

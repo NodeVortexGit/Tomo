@@ -43,6 +43,9 @@ interface TomoUi {
 
     /** Another device took over: take Tomo back here. */
     fun useHere()
+
+    /** Not let in at the computer (or no one answered there): ask again. */
+    fun askAgain()
     fun say(text: String, picked: List<Uri>)
     fun walk(x: Float)
     fun newChat()

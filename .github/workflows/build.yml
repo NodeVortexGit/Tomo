@@ -228,7 +228,7 @@ jobs:
         run: |
           ./gradlew --console=plain testDebugUnitTest assembleRelease
           # the stand-in Tomo's tests ran, and weren't skipped
-          grep -q 'tests="3" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
+          grep -q 'tests="4" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
 
       - name: What the stand-in Tomo was asked
         if: always()
@@ -298,7 +298,7 @@ jobs:
           TOMO_ECHO: ${{ steps.echo.outputs.address }}
         run: |
           ./gradlew --console=plain testDebugUnitTest --tests dev.tomo.phone.EchoTomoTest
-          grep -q 'tests="3" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
+          grep -q 'tests="4" skipped="0"' app/build/test-results/testDebugUnitTest/TEST-dev.tomo.phone.EchoTomoTest.xml
 
       - name: What the stand-in Tomo was asked
         if: always()
