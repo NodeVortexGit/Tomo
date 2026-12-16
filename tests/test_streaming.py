@@ -160,7 +160,7 @@ class FakeSpeech:
         return None
 
 
-def test_a_live_reply_shows_each_piece_once_its_done_and_speaks_it_once():
+def test_a_live_reply_shows_the_draft_as_it_grows_and_speaks_each_piece_once():
     events, voice = [], FakeSpeech()
 
     async def run():
@@ -168,19 +168,15 @@ def test_a_live_reply_shows_each_piece_once_its_done_and_speaks_it_once():
         live.text("Let me", False)  # held, and no piece complete yet
         live.text("", False)  # that try wasn't the answer
         live.text("Hello! How", True)
-        await asyncio.sleep(0)
         live.text("Hello! How are you? Fine", True)
-        await asyncio.sleep(0)
-        kept = await live.finish("Hello! How are you? Fine thanks.")
+        live.finish("Hello! How are you? Fine thanks.")
         live.end_voice()
-        return kept
 
-    kept = asyncio.run(run())
+    asyncio.run(run())
     stream, = voice.streams
-    assert kept == "Hello! How are you? Fine thanks."
     assert stream.pieces == ["Hello!", " How are you?", " Fine thanks."] and stream.closed
     assert [e.text for e in events if isinstance(e, ChatDraft)] == [
-        "", "Hello!", "Hello! How are you?", "Hello! How are you? Fine thanks."]
+        "Let me", "", "Hello! How", "Hello! How are you? Fine"], "the kept line takes the draft's place"
     assert stream.tags == [(1, 6), (1, 19), (1, 32)], "each piece: its try, and where it ends"
 
 
@@ -190,13 +186,27 @@ def test_a_reply_that_was_held_is_spoken_once_its_the_answer():
     async def run():
         live = LiveReply(lambda e: None, voice, None)
         live.text("That didn't work. Sorry", False)
-        await asyncio.sleep(0)
         assert voice.streams == [], "held: not a word yet"
-        await live.finish("That didn't work. Sorry.")
+        live.finish("That didn't work. Sorry.")
         live.end_voice()
 
     asyncio.run(run())
     assert voice.streams[0].pieces == ["That didn't work.", " Sorry."]
+
+
+def test_pieces_held_back_are_said_first_and_in_order_once_the_reply_may_be_heard():
+    voice = FakeSpeech()
+
+    async def run():
+        live = LiveReply(lambda e: None, voice, None)
+        live.text("Notepad", False)  # BgGPT's answer, while it isn't plainly Bulgarian yet
+        live.text("Notepad не се отвори. Командите", False)
+        live.text("Notepad не се отвори. Командите са изключени. Само", True)
+        live.finish("Notepad не се отвори. Командите са изключени. Само това.")
+        live.end_voice()
+
+    asyncio.run(run())
+    assert voice.streams[0].pieces == ["Notepad не се отвори.", " Командите са изключени.", " Само това."]
 
 
 def test_with_the_voice_off_the_draft_still_shows():
@@ -205,57 +215,12 @@ def test_with_the_voice_off_the_draft_still_shows():
     async def run():
         live = LiveReply(events.append, None, None)
         live.text("Hi there.", True)
-        await live.finish("Hi there.")
+        live.text("Hi there.", True)  # nothing new: nothing sent
+        live.finish("Hi there.")
         live.end_voice()
 
     asyncio.run(run())
     assert events == [ChatDraft("Hi there.")]
-
-
-class FakeGrammar:
-    """Proofreading: "грешка" becomes "поправка", slowly."""
-
-    def __init__(self):
-        self.seen = []
-
-    async def fix(self, piece):
-        self.seen.append(piece)
-        await asyncio.sleep(0.01)
-        return piece.replace("грешка", "поправка")
-
-
-def test_each_piece_is_proofread_before_its_shown_or_spoken_and_the_reply_kept_is_proofread():
-    events, voice, grammar = [], FakeSpeech(), FakeGrammar()
-
-    async def run():
-        live = LiveReply(events.append, voice, None, grammar)
-        live.text("Тук има грешка. Още", True)
-        await asyncio.sleep(0)
-        assert [e for e in events if isinstance(e, ChatDraft)] == [], "not shown before it's proofread"
-        await asyncio.sleep(0.05)
-        kept = await live.finish("Тук има грешка. Още една грешка.")
-        live.end_voice()
-        return kept
-
-    kept = asyncio.run(run())
-    assert kept == "Тук има поправка. Още една поправка."
-    assert grammar.seen == ["Тук има грешка.", " Още една грешка."]
-    assert voice.streams[0].pieces == ["Тук има поправка.", " Още една поправка."]
-    assert [e.text for e in events if isinstance(e, ChatDraft)] == ["Тук има поправка.", kept]
-
-
-def test_a_piece_of_a_dropped_try_isnt_shown_even_if_its_proofreading_ends_later():
-    events, grammar = [], FakeGrammar()
-
-    async def run():
-        live = LiveReply(events.append, None, None, grammar)
-        live.text("Ще отворя грешка. Да", False)
-        live.text("", False)  # dropped while that piece is being proofread
-        await asyncio.sleep(0.05)
-        return await live.finish("Готово.")
-
-    assert asyncio.run(run()) == "Готово."
-    assert [e.text for e in events if isinstance(e, ChatDraft)] == ["", "Готово."]
 
 
 class FakeVoice:
@@ -414,7 +379,7 @@ def test_with_the_voice_on_the_words_come_out_as_they_are_spoken():
         await asyncio.sleep(0)
         stream = voice.streams[0]
         stream.heard((0, 12), 0.8)  # …"Hello there." starts to sound
-        await live.finish("Hello there. How are you?")
+        live.finish("Hello there. How are you?")
         live.end_voice()
         stream.heard((0, 25), 1.2)
         stream.speaking(True)
@@ -439,7 +404,7 @@ def test_a_reply_with_nothing_to_say_isnt_held_and_an_old_one_cant_let_go_of_a_n
         new.text("Ok 👍", True)
         old_stream.heard((0, 12), 1.0)  # the old one, still talking: not the new one's words
         old_stream.speaking(False)  # the old one stops: it mustn't let the new one's words out
-        await new.finish("Ok 👍")
+        new.finish("Ok 👍")
         new.end_voice()
 
     asyncio.run(run())
@@ -456,7 +421,7 @@ def test_a_reply_with_no_voice_at_all_lets_its_words_out_at_once():
     async def run():
         live = LiveReply(events.append, voice, None)
         live.text("👍", True)
-        await live.finish("👍")
+        live.finish("👍")
         live.end_voice()
 
     asyncio.run(run())

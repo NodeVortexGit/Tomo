@@ -26,8 +26,9 @@ DEFAULT_VOICE_BG_FEMALE = "bgtts-female"
 DEFAULT_CONTEXT = 8192
 # How long Ollama keeps the model loaded between replies.
 DEFAULT_KEEP_ALIVE = "1h"
-# The small Bulgarian model that proofreads Tomo's Bulgarian (grammar.py), on the CPU.
-DEFAULT_GRAMMAR_MODEL = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M"
+# BgGPT, the Bulgarian model that says the brain's answers to messages in
+# Bulgarian (bulgarian.py), on the CPU.
+DEFAULT_BGGPT_MODEL = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M"
 # The model that makes every chat findable by meaning, words and pictures
 # (archive.py), in Ollama on the CPU.
 DEFAULT_ARCHIVE_MODEL = "embeddinggemma-2"
@@ -85,10 +86,10 @@ class Config:
     # Opening and closing apps (and clicking) with the mouse where the user
     # can watch: she picks the cursor up and carries it. Off: out of sight.
     use_mouse: bool = True
-    # Proofreading Tomo's Bulgarian before it's shown or spoken (grammar.py),
-    # and the model that fixes what the rules and the dictionary flag ("": none).
-    grammar: bool = True
-    grammar_model: str = DEFAULT_GRAMMAR_MODEL
+    # Replies to messages in Bulgarian written by BgGPT from the brain's
+    # English answer (bulgarian.py); off, or no model (""): the brain writes them.
+    bggpt: bool = True
+    bggpt_model: str = DEFAULT_BGGPT_MODEL
     wake_word: bool = True
     # How memories are embedded for search: "ngram" (built in, offline,
     # language-independent) or "minilm" (ChromaDB's stock English model).
@@ -169,8 +170,9 @@ class Config:
             ],
             allow_screen=env_bool("TOMO_ALLOW_SCREEN", True),
             use_mouse=env_bool("TOMO_USE_MOUSE", True),
-            grammar=env_bool("TOMO_GRAMMAR", True),
-            grammar_model=env_str("TOMO_GRAMMAR_MODEL") or DEFAULT_GRAMMAR_MODEL,
+            # TOMO_GRAMMAR…: the names from when BgGPT only proofread, still read.
+            bggpt=env_bool("TOMO_BGGPT", env_bool("TOMO_GRAMMAR", True)),
+            bggpt_model=env_str("TOMO_BGGPT_MODEL") or env_str("TOMO_GRAMMAR_MODEL") or DEFAULT_BGGPT_MODEL,
             wake_word=env_bool("TOMO_WAKE_WORD", True),
             embeddings=(env_str("TOMO_EMBEDDINGS") or "ngram").lower(),
             archive=env_bool("TOMO_ARCHIVE", True),
@@ -195,7 +197,7 @@ class Config:
             assets_dir=root / "assets",
             allow_command_execution=False,
             allow_screen=False,
-            grammar=False,
+            bggpt=False,
             wake_word=False,
             archive=False,
             phone=False,

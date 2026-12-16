@@ -135,7 +135,7 @@ jobs:
           $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Tomo"
           $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tomo"
           Push-Location $app
-          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, spylls.hunspell, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone, tomo.remote; print('All of Tomo imports; torch', torch.__version__)"
+          & "$app\.venv\Scripts\python.exe" -c "import chromadb, imgui_bundle, glfw, moderngl, torch, torchaudio, soundfile, sounddevice, miocodec, piper, vosk, onnx_asr, cv2, mediapipe; from mediapipe.tasks.python import vision; import tomo.brain, tomo.archive, tomo.speech, tomo.phone, tomo.remote; print('All of Tomo imports; torch', torch.__version__)"
           $imported = $LASTEXITCODE
           Pop-Location
           if ($imported -ne 0) { throw "Tomo's packages don't all import" }

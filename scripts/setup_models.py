@@ -10,9 +10,6 @@
                          male and female
   MioCodec, WavLM        what BgTTS sounds with    <data>/models/miocodec-25hz-24khz,
                                                    <data>/models/torch
-  Hunspell bg_BG         the Bulgarian dictionary  <data>/models/hunspell/bg_BG.aff, .dic
-                         that Tomo's proofreading
-                         checks words against
   MediaPipe Pose Lite    the joints, for the       <data>/models/pose_landmarker_lite.task
                          health programme
 
@@ -87,23 +84,6 @@ def fetch_stt(models):
     snapshot_download(STT_REPO, local_dir=str(target), allow_patterns=STT_FILES)
 
 
-# LibreOffice's Bulgarian dictionary (bgOffice; GPL-2.0), at a fixed commit.
-DICTIONARY_URL = ("https://raw.githubusercontent.com/LibreOffice/dictionaries/"
-                  "c0865a85eb67dc377f2cf8e8fe2c4fa9e53f0dcb/bg_BG/{name}")
-DICTIONARY_FILES = ["bg_BG.aff", "bg_BG.dic"]
-
-
-def fetch_dictionary(models):
-    target = models / "hunspell"
-    if all((target / name).exists() for name in DICTIONARY_FILES):
-        return say("  The Bulgarian dictionary is already there (bg_BG)")
-    say("  Downloading the Bulgarian dictionary (bg_BG, about 2 MB)…")
-    target.mkdir(parents=True, exist_ok=True)
-    for name in DICTIONARY_FILES:
-        with urllib.request.urlopen(DICTIONARY_URL.format(name=name)) as response:
-            (target / name).write_bytes(response.read())
-
-
 def fetch_pose(models):
     target = models / POSE
     if target.exists():
@@ -160,7 +140,6 @@ def main():
         lambda: fetch_vosk(models),
         lambda: fetch_stt(models),
         lambda: fetch_pose(models),
-        lambda: fetch_dictionary(models),
         lambda: fetch_voice(data / "voices", args.voice_male),
         lambda: fetch_voice(data / "voices", args.voice_female),
         lambda: fetch_bgtts(models),

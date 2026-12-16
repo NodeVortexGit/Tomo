@@ -17,6 +17,10 @@ the earlier chats hold that clearly bears on the message goes with it,
 dated — the pictures too, for the model to see — and it can show one of
 them with its answer (show_picture). recall searches them as well.
 
+A message in Bulgarian is answered in English, and BgGPT, a model made for
+Bulgarian, says that answer in Bulgarian, as it's shown and spoken
+(bulgarian.py); without BgGPT, the model writes the Bulgarian itself.
+
 The model also chooses each character's voice, once, the first time the
 character appears: it's shown the character's picture and calls set_voice
 (:meth:`AiClient.ensure_voice`); and when the user leaves a chat, it reads
@@ -57,6 +61,7 @@ from .config import (DEFAULT_VOICE_BG_FEMALE, DEFAULT_VOICE_BG_MALE, DEFAULT_VOI
 from .db import Store
 from .events import (Animate, Attachment, BrainToUi, Characters, Chat, ChatLine, Emote, Hide, LoadCharacter, Role,
                      Thinking, WalkTo)
+from .bulgarian import Bulgarian
 from .hands import BodyState, Hands, Stopped, screenshot_to_screen
 from .language import Language
 
@@ -94,6 +99,10 @@ ACT_NOW = ("(You haven't done it yet: nothing happens after your answer. Call th
            "all of them in this reply, then say what they did.)")
 WRAP_UP = ("(That's all the tries there's time for. Don't call any more tools: tell me in one "
            "or two sentences what you found, or what went wrong.)")
+# With a message in Bulgarian, when BgGPT writes the Bulgarian (bulgarian.py)…
+IN_ENGLISH = "(Answer in English: your answer is put into Bulgarian for the user.)"
+# …and when it couldn't after all: the model says its answer in Bulgarian.
+SAY_IN_BULGARIAN = "(Now say that to the user in Bulgarian, in Cyrillic: only what you'd say to them.)"
 VOICE_CHOICE = ("You choose the voice of a 3D character who lives on the user's desktop. Look at the "
                 "character's picture and details, then call set_voice once: male or female.")
 # The character's picture, as the model sees it when choosing its voice (px).
@@ -207,7 +216,10 @@ class AiClient:
         self._server: Server | None = None
         self._server_lock = asyncio.Lock()
         self._told_small = False
+        self._told_no_bggpt = False
         self._choosing: set[str] = set()  # characters whose voice is being chosen
+        # Writes the replies to messages in Bulgarian, from the model's English (bulgarian.py).
+        self.bulgarian = Bulgarian(cfg, self.server, lambda: characters.voice_of(db), self.http)
 
     def tools(self) -> list[dict]:
         cfg = self.cfg
@@ -226,7 +238,9 @@ class AiClient:
         the body through ``ui`` on the way. The conversation so far is the
         ``chat``'s (None: the latest lines, whichever chat). ``on_text``: the
         reply as it's being written (see :meth:`run_tool_loop`); without it,
-        the reply comes whole."""
+        the reply comes whole. A message in Bulgarian, with BgGPT there: the
+        model's rounds, then its English answer said in Bulgarian
+        (:meth:`in_bulgarian`), which is what's written."""
         try:
             server = await self.server()
         except LookupError as problem:
@@ -240,7 +254,14 @@ class AiClient:
         history = self.db.recent_messages(MODEL_CONTEXT, chat)
         # Pictures alone: answer in the language the user last wrote in.
         spoken = user_text or next((line.text for line in reversed(history) if line.role == Role.USER), "")
-        messages = [Msg("system", self.system_prompt(Language.of(spoken)))] + await asyncio.to_thread(
+        language = Language.of(spoken)
+        bggpt = self.bulgarian.ready(server)  # BgGPT writes the Bulgarian: the model answers in English
+        if language == Language.BULGARIAN and self.bulgarian.missing and not self._told_no_bggpt:
+            self._told_no_bggpt = True
+            ui(Chat(ChatLine(Role.SYSTEM, f"BgGPT isn't on Ollama, so {self.cfg.persona_name}'s Bulgarian comes "
+                                          f"from {server.model} itself, with more mistakes. To fix that: "
+                                          f"ollama pull {self.bulgarian.model}")))
+        messages = [Msg("system", self.system_prompt(language, bggpt))] + await asyncio.to_thread(
             conversation, history, user_text, images)
         self.pictures = TurnPictures()
         ui(Thinking(True))
@@ -254,14 +275,44 @@ class AiClient:
             if note:
                 notes.append(note)
                 messages[-1].images += pictures
+        translated = bggpt and language == Language.BULGARIAN
+        if translated:
+            notes.append(IN_ENGLISH)
         notes.append(f"(It's {when(int(time.time() * 1000))} now.)")
         messages[-1].text = "\n\n".join([messages[-1].text, *notes]) if messages[-1].text else "\n\n".join(notes)
         try:
             # One model for the brain: kept even after an error — the next
             # turn asks it again (Ollama reloads a dropped model on its own).
-            return await self.run_tool_loop(server, messages, ui, on_text)
+            if not translated:
+                return await self.run_tool_loop(server, messages, ui, on_text)
+            # The tools' rounds first, unseen; then the answer, as it's said in Bulgarian.
+            answer = await self.run_tool_loop(server, messages, ui)
+            return await self.in_bulgarian(server, messages, user_text, answer, on_text)
         finally:
             ui(Thinking(False))
+
+    async def in_bulgarian(self, server: Server, messages: list[Msg], message: str, answer: str,
+                           on_text: OnText | None = None) -> str:
+        """The model's ``answer`` (in English) to the user's ``message``, said
+        in Bulgarian: by BgGPT (bulgarian.py), or else by the model itself,
+        after the turn's ``messages``. Streamed to ``on_text`` either way."""
+        if not answer.strip():
+            return answer
+        said = await self.bulgarian.write(message, answer, on_text)
+        if said is not None:
+            return said
+        log.info("BgGPT didn't say it; the model says it in Bulgarian")
+        messages += [Msg("assistant", answer), Msg("user", SAY_IN_BULGARIAN)]
+        tools = self.tools()  # offered (unused) so the request starts as the server has it cached
+        live = (lambda text: on_text(text, True)) if on_text is not None else None
+        try:
+            text, _ = await self.chat(server, messages, tools, tool_names(tools), live)
+        except Exception as e:  # noqa: BLE001 - the English answer is still an answer
+            log.warning("the model couldn't say it in Bulgarian: %s", e)
+            text = ""
+        if not text and on_text is not None:
+            on_text("", False)
+        return text or answer
 
     def take_shown(self) -> tuple[Attachment, ...]:
         """The pictures from earlier chats the model chose to show with the
@@ -279,7 +330,8 @@ class AiClient:
             return
         if server.api != Api.OLLAMA:
             return
-        messages = [Msg("system", self.system_prompt(Language.ENGLISH)), Msg("user", "Hi")]
+        messages = [Msg("system", self.system_prompt(Language.ENGLISH, self.bulgarian.ready(server))),
+                    Msg("user", "Hi")]
         body = ollama_request(server.model, messages, self.tools(), self.cfg.llm_context,
                               self.cfg.llm_think, self.cfg.llm_keep_alive)
         body["options"]["num_predict"] = 1
@@ -380,9 +432,12 @@ class AiClient:
 
     # ---- the prompt ---------------------------------------------------------------
 
-    def system_prompt(self, language: Language) -> str:
+    def system_prompt(self, language: Language, bggpt: bool = False) -> str:
         """The persona, how to work, and what Tomo knows. ``language`` is the
-        user's latest message's, which the reply is to be in."""
+        user's latest message's, which the reply is to be in; with ``bggpt``
+        the reply is always in English, and BgGPT says it in Bulgarian when
+        that's the user's (the same prompt every turn, so the server keeps
+        it cached)."""
         name = self.cfg.persona_name
         ctx = ""
         prefs = self.db.all_prefs()
@@ -411,6 +466,14 @@ class AiClient:
              'Program Files folders', '"OPEN" means it is running. An error, "NOT CONFIRMED" or "no installed app"')
             if platform.WINDOWS else ("the .desktop entries", 'An error or "no installed app"'))
         lang = language.value
+        if bggpt:
+            languages = ("- You understand English and Bulgarian, but always answer in English: when the user "
+                         "writes in Bulgarian, your answer is put into Bulgarian for them.\n")
+            last = ""
+        else:
+            languages = ("- You speak English and Bulgarian (in Cyrillic): answer in the language of the user's "
+                         "latest message.\n")
+            last = f"\nThe user's latest message is in {lang}: answer in {lang}."
         # Kept short: the model reads all of this every turn.
         return (
             f"You are {name}, an AI agent who helps the user by operating their computer: {sysinfo.describe()}. "
@@ -446,8 +509,7 @@ class AiClient:
             "6. If a command fails, read the error and fix it; after two more tries, say what went wrong.\n"
             "HOW YOU TALK:\n"
             "- Your replies are read aloud: one or two plain sentences, no markdown, lists or emoji.\n"
-            "- You speak English and Bulgarian (in Cyrillic): answer in the language of the user's latest "
-            "message.\n"
+            f"{languages}"
             "MEMORY, SCREEN AND IMAGES:\n"
             "- Keep lasting facts about the user with remember or set_preference; they hold in every chat. "
             "look_at_screen only when seeing it clearly helps; walk_to, express and animate only now and then.\n"
@@ -459,9 +521,8 @@ class AiClient:
             "- The user can send you images. Each comes with notes from the system: where the file is, its "
             "size and dates, and its EXIF (when and where it was taken). Use them when they help, e.g. the "
             "file's path in a command.\n"
-            f"{ctx}\n"
-            f"The user's latest message is in {lang}: answer in {lang}."
-        )
+            f"{ctx}{last}"
+        ).rstrip()
 
     # ---- the tool loop ----------------------------------------------------------------
 

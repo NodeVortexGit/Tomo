@@ -38,7 +38,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS_DIR="$HOME/.local/share/applications"
 DATA_DIR="${TOMO_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/tomo}"
 MODEL="${TOMO_MODEL:-gemma4:12b-it-qat}"
-PROOFREADER="${TOMO_GRAMMAR_MODEL:-hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M}"
+BGGPT="${TOMO_BGGPT_MODEL:-${TOMO_GRAMMAR_MODEL:-hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M}}"
 ARCHIVE="${TOMO_ARCHIVE_MODEL:-embeddinggemma-2}"
 VENV="$ROOT/.venv"
 
@@ -121,7 +121,7 @@ if command -v ollama >/dev/null 2>&1; then
             read -r -p "  Download $MODEL now (a few GB)? [y/N] " answer
             case "$answer" in
                 [yY]*) ollama pull "$MODEL" && ok "Model ready: $MODEL"
-                       ollama pull "$PROOFREADER" && ok "Proofreading model ready: $PROOFREADER" ;;
+                       ollama pull "$BGGPT" && ok "BgGPT ready (Tomo's Bulgarian replies): $BGGPT" ;;
                 *) warn "Later: ollama pull $MODEL" ;;
             esac
         else

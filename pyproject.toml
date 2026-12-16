@@ -11,7 +11,6 @@ dependencies = [
     "python-dotenv>=1.0",    # settings from .env
     "chromadb>=1.0",         # long-term memory
     "numpy>=1.26",
-    "spylls>=0.1.7",         # the Bulgarian dictionary that proofreading checks words against (grammar.py)
     "pillow>=10",            # textures, screenshots
     "jeepney>=0.8; sys_platform == 'linux'",  # the phone app's link on Linux: Bluetooth through BlueZ (phone.py)
     # The internet link (remote.py): its web server, its encryption, the QR code of the link

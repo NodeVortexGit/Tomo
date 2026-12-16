@@ -9,7 +9,7 @@
 #      keeps few checkpoints);
 #   3. Ollama restarted, since it reads those settings when it starts;
 #   4. the models: Gemma 4 12B QAT, Tomo's brain (tools, English and
-#      Bulgarian, it sees images); BgGPT, which checks Tomo's Bulgarian; and
+#      Bulgarian, it sees images); BgGPT, which writes Tomo's Bulgarian replies; and
 #      EmbeddingGemma 2, which files every line and picture of every chat by
 #      meaning, so Tomo can find them again months later.
 #
@@ -18,7 +18,7 @@
 
 # -NoModels: Ollama and its settings only (the build's test uses it).
 param([string]$Model = "gemma4:12b-it-qat",
-      [string]$Proofreader = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M",
+      [string]$BgGPT = "hf.co/INSAIT-Institute/BgGPT-Gemma-3-4B-IT-GGUF:Q4_K_M",
       [string]$Archive = "embeddinggemma-2",
       [switch]$NoModels)
 
@@ -114,8 +114,8 @@ try {
     if (-not (Get-Model $ollama $Model "Tomo's brain, about 7.2 GB, once")) {
         throw "$Model didn't download"
     }
-    if (-not (Get-Model $ollama $Proofreader "the model that checks Tomo's Bulgarian, about 2.5 GB, once")) {
-        Write-Host "The proofreading model didn't download; Tomo still checks its Bulgarian with rules and a dictionary." -ForegroundColor Yellow
+    if (-not (Get-Model $ollama $BgGPT "BgGPT, which writes Tomo's Bulgarian replies, about 2.5 GB, once")) {
+        Write-Host "BgGPT didn't download; Tomo's brain writes the Bulgarian replies itself, with more mistakes." -ForegroundColor Yellow
     }
     if (-not (Get-Model $ollama $Archive "the model that lets Tomo find things in your earlier chats, about 1.3 GB, once")) {
         Write-Host "The archive's model didn't download; Tomo still finds earlier chats by their words." -ForegroundColor Yellow

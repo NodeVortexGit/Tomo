@@ -43,9 +43,14 @@ CloseApplications=yes
 
 [Tasks]
 Name: "models"; Description: "Set up Tomo's voice, ""Hey Tomo"" and the health programme's camera (downloads the models, about 2 GB, once)"
-Name: "model"; Description: "Install Ollama (if it isn't there) and Tomo's models: Gemma 4 12B QAT, which Tomo thinks with; BgGPT, which checks Tomo's Bulgarian; and EmbeddingGemma 2, which finds things in earlier chats (about 12 GB, once)"
+Name: "model"; Description: "Install Ollama (if it isn't there) and Tomo's models: Gemma 4 12B QAT, which Tomo thinks with; BgGPT, which writes Tomo's Bulgarian replies; and EmbeddingGemma 2, which finds things in earlier chats (about 12 GB, once)"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "autostart"; Description: "Start Tomo when I sign in"; Flags: unchecked
+
+[InstallDelete]
+; An older Tomo's proofreader, gone since BgGPT writes the Bulgarian replies.
+Type: files; Name: "{app}\tomo\grammar.py"
+Type: filesandordirs; Name: "{app}\assets\grammar"
 
 [Files]
 Source: "..\..\tomo\*.py"; DestDir: "{app}\tomo"; Flags: ignoreversion
@@ -54,7 +59,6 @@ Source: "..\..\tomo\body\*.py"; DestDir: "{app}\tomo\body"; Flags: ignoreversion
 Source: "..\..\tomo\body\*.glsl"; DestDir: "{app}\tomo\body"; Flags: ignoreversion
 Source: "..\..\scripts\*.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\..\assets\characters\*.vrm"; DestDir: "{app}\assets\characters"; Flags: ignoreversion
-Source: "..\..\assets\grammar\*.json"; DestDir: "{app}\assets\grammar"; Flags: ignoreversion
 Source: "..\..\pyproject.toml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

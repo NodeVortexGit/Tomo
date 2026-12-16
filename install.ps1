@@ -132,13 +132,12 @@
 
             # The old code goes first, so nothing taken out of Tomo stays behind
             # (its Python, the settings and the characters stay).
-            foreach ($folder in "tomo", "scripts") {
+            foreach ($folder in "tomo", "scripts", "assets\grammar") {
                 Remove-Item (Join-Path $app $folder) -Recurse -Force -ErrorAction SilentlyContinue
             }
             $files = @(
                 @("tomo\*.py", "tomo"), @("tomo\*.html", "tomo"), @("tomo\body\*.py", "tomo\body"), @("tomo\body\*.glsl", "tomo\body"),
                 @("scripts\*.py", "scripts"), @("assets\characters\*.vrm", "assets\characters"),
-                @("assets\grammar\*.json", "assets\grammar"),
                 @("pyproject.toml", ""), @("README.md", ""), @("LICENSE", ""),
                 @("packaging\windows\setup.ps1", "tools"), @("packaging\windows\get-model.ps1", "tools")
             )
