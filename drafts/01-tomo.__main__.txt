@@ -18,11 +18,9 @@
      повече. Шумните библиотеки (httpx, chromadb…) са ограничени до WARNING.
   5) single_instance() — заключва файла tomo.lock (msvcrt в Windows, fcntl в
      Linux). Ако друго копие на Tomo го държи, програмата излиза тихо.
-  6) Link(cfg.persona_name, listen=…).start() — връзката с телефона
-     (46-tomo.phone). Ако TOMO_PHONE е включено (по подразбиране да), тя
-     обявява Tomo по Bluetooth и чака телефона в свои нишки; без Bluetooth
-     не пречи на нищо: опитва пак след минута. С TOMO_PHONE=false не слуша
-     за Bluetooth, но приема връзките отвсякъде.
+  6) Link(cfg.persona_name) — връзката с телефона и браузърите
+     (46-tomo.phone). Сама не слуша за нищо: връзките ѝ идват само от
+     връзката отвсякъде (стъпка 7).
   7) Remote(phone, …) — връзката отвсякъде (48-tomo.remote), още затворена.
      Brain.start(cfg, remote) пуска мозъка (04-tomo.brain) — /link я отваря
      и затваря. С TOMO_REMOTE=true тя се отваря веднага (грешка тук не спира

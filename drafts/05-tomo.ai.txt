@@ -70,7 +70,9 @@ OpenAI-съвместимият (/v1/chat/completions). ollama_request/openai_re
     отворени; „set the volume to 30“ → звукът е точно 30); 6) при грешка —
     поправи я, а след още два опита кажи какво не е станало;
   - HOW YOU TALK: отговорите се четат на глас (едно-две изречения, без
-    markdown); английски или български според последната реплика;
+    markdown); с BgGPT — винаги на английски (на съобщение на български
+    отговорът се казва на български от BgGPT, виж по-долу); без него —
+    английски или български според последната реплика;
   - MEMORY, SCREEN AND IMAGES: паметта (важи във всеки чат; recall търси и
     в предишните чатове), архивът (всяка реплика и снимка от предишните
     чатове е пазена с датата: отговаря от бележката „From your earlier
@@ -79,12 +81,36 @@ OpenAI-съвместимият (/v1/chat/completions). ollama_request/openai_re
     вика recall, ако с въпроса не е дошло нищо), погледът към екрана,
     жестовете, бележките към снимките;
   - накрая предпочитанията, най-важните спомени, превключвателите, кой
-    персонаж е показан и с какъв глас, и „answer in Bulgarian/English“
-    според езика на въпроса (при съобщение само със снимки — според
-    последната написана реплика).
+    персонаж е показан и с какъв глас, а без BgGPT и „answer in
+    Bulgarian/English“ според езика на въпроса (при съобщение само със
+    снимки — според последната написана реплика). С BgGPT промптът е един и
+    същ и на двата езика, за да остане в кеша на сървъра.
 Доказателството идва от инструментите: open_app в Windows връща OPEN /
 NOT CONFIRMED (виж 08-tomo.apps), close_app — CLOSED / NOT CLOSED / NOT
 OPEN, а set_volume — прочетения звук.
+
+Българските отговори (bulgarian.py — виж 44-tomo.bulgarian). Езикът на
+хода е този на съобщението (language.py). Ако е български и BgGPT е готов
+(self.bulgarian.ready: TOMO_BGGPT, сървърът е Ollama и моделът е изтеглен):
+  1) към съобщението се добавя бележката IN_ENGLISH — „отговори на
+     английски: отговорът ти се казва на български“;
+  2) run_tool_loop върви както винаги (инструментите, напомнянията,
+     проверката за успех), но без on_text: английският отговор не се
+     показва и не се чете на глас;
+  3) in_bulgarian(): self.bulgarian.write(съобщението, отговора, on_text) —
+     BgGPT го казва на български, поточно; това се показва, чете се на глас
+     и се записва в чата;
+  4) ако BgGPT не успее (write връща None — грешка, празно, не на кирилица,
+     прекъснато; виж 44), казаното се оттегля и моделът сам казва отговора
+     си на български: към разговора се добавят отговорът и SAY_IN_BULGARIAN
+     („кажи това на потребителя на български, на кирилица“), поточно (със
+     същите инструменти, за да започне заявката като кешираната); ако и
+     това не стане — остава английският отговор.
+Отговор над 1500 знака или с код (```) BgGPT не казва — направо стъпка 4.
+Съобщение на английски — всичко е на модела, както преди. Ако BgGPT липсва
+в Ollama, при първото съобщение на български излиза бележка веднъж
+(„… ollama pull <моделът>“), а моделът пише българския сам, с
+промпта отпреди. С LM Studio — също моделът сам.
 
 Отваряне и затваряне с мишката (hands.py, desktop.py — виж 40 и 41):
   open_app → open_app(app): в Windows, ако мишката е разрешена
@@ -204,9 +230,14 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
 3. ОСНОВНИ ЕЛЕМЕНТИ
   AiClient(cfg, db, executor, catalog, control_allowed, http=None,
            body=None, archive=None)
-    .respond(text, ui, images=(), chat=None) — един ход; ui е функцията,
-                          която праща BrainToUi; images са Attachment-и;
-                          chat — текущият чат
+    .respond(text, ui, images=(), chat=None, on_text=None) — един ход; ui
+                          е функцията, която праща BrainToUi; images са
+                          Attachment-и; chat — текущият чат; on_text —
+                          отговорът, докато се пише (brain.LiveReply)
+    .bulgarian          — Bulgarian (44-tomo.bulgarian): BgGPT, който пише
+                          българските отговори
+    .in_bulgarian(server, messages, message, answer, on_text) — отговорът
+                          на модела, казан на български (BgGPT или моделът)
     .archive            — архивът на чатовете (brain го задава при
                           стартиране; None — recall търси само по думи)
     .take_shown()       — снимките от стари чатове, показани с отговора
@@ -218,7 +249,8 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
     .tools()            — tool_specs с гласовете от настройките
     .warm_up()          — зарежда модела при стартиране (с num_ctx на
                           отговорите, за да не се презарежда)
-    .system_prompt(language), .run_tool_loop, .chat, .dispatch_tool,
+    .system_prompt(language, bggpt=False), .run_tool_loop, .chat,
+    .dispatch_tool,
     .screenshot         — снимка на екрана, винаги обявена в чата
   SharedCatalog         — нишково-безопасен достъп до каталога с приложения
   TurnPictures          — снимките от стари чатове в хода: имената им (P1,
@@ -229,10 +261,12 @@ find_on_screen (+ toggle_system в Linux). hide(on) скрива персона�
     MAX_REPLY_TOKENS = 1024, TEMPERATURE = 0.7, TOO_SMALL_FOR_TOOLS = 1.5
     (милиарда параметъра), START_MENU_SOURCES, START_OPENS_SECS = 2,
     START_SEARCH_SECS = 1.2, CLOSE_WAIT_SECS = 3, MAX_CLOSED_WINDOWS = 4,
-    MEMORY_PASS, MEMORY_PASS_LINES = 80, MEMORY_PASS_CHARS = 8000.
+    MEMORY_PASS, MEMORY_PASS_LINES = 80, MEMORY_PASS_CHARS = 8000,
+    IN_ENGLISH, SAY_IN_BULGARIAN (бележките за българските отговори).
 
 4. ВРЪЗКИ
-Използва: db (памет), archive (стари чатове по смисъл), commands (Executor),
+Използва: db (памет), archive (стари чатове по смисъл), bulgarian (BgGPT),
+commands (Executor),
 apps (каталог), hands (мишката), desktop (прозорците, „Старт“), volume,
 screen, attachments, sysinfo, characters, language, events, config.
 Използва се от: brain, ask.
@@ -254,7 +288,9 @@ OPEN“; отварянето през менюто „Старт“ (кликв
 или не показва приложението; hide; recall в предишните чатове; прочитането
 на напуснат чат (без повторения на известното) и ChatMemory.
 Архивът в хода (бележката, снимките, show_picture, recall между дати) —
-в tests/test_archive.py.
+в tests/test_archive.py. Българските отговори в хода (английският отговор
+не се показва, BgGPT го казва, моделът го казва, ако BgGPT не успее или
+липсва, промптът е един и същ) — в tests/test_bulgarian.py.
 
 6. ЗА ЕКИПА
 - Бърза проверка с истинския модел: python -m tomo ask --run "въпрос".

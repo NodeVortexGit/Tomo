@@ -1,13 +1,13 @@
 МОДУЛ: tomo/phone.py
 ЧАСТ: Тяло (кодът е в tomo/) — връзката с телефона
-НАКРАТКО: Връзката с приложението за Android — по Bluetooth наблизо и през
-връзката отвсякъде (48-tomo.remote) за приложението и за браузъра:
-телефонът вижда чата и малката Tomo, а може да пише, да праща снимки, да я
-праща да ходи, да започва нов чат и да я скрива.
+НАКРАТКО: Връзката с приложението за Android и с браузъра, през връзката
+отвсякъде (48-tomo.remote): телефонът вижда чата и малката Tomo, а може да
+пише, да праща снимки, да я праща да ходи, да започва нов чат и да я
+скрива.
 
 1. ЗА КАКВО СЛУЖИ
-За да се ползва Tomo от другия край на стаята — или, през връзката
-отвсякъде, от всяка точка на света, и от браузър. Телефонът показва чата
+За да се ползва Tomo от всяка точка на света — от телефона или от браузър.
+Телефонът показва чата
 така, както го показва компютърът — всеки ред със снимките му и отговора,
 докато се пише, — а отгоре умаления екран на компютъра, по който малката
 Tomo ходи така, както по работния плот: картинка, нарисувана от компютъра
@@ -18,27 +18,21 @@ Tomo ходи така, както по работния плот: картин�
 
 2. КАК РАБОТИ
 Връзката (Link):
-  - Link(name).start() пуска нишката tomo-phone, която чака телефон чрез
-    слушателя от bluetooth(name): WindowsListener в Windows, BluezListener в
-    Linux. Без Bluetooth — Unavailable и нов опит след RETRY_SECS = 60 s;
-    Tomo работи и без телефон. Link(name, listen=None) не слуша за
-    Bluetooth (TOMO_PHONE=false): телефоните идват само отвсякъде.
-  - attach(sock, address, via, device=""): нов телефон (или браузър) поема
-    връзката от стария, а старият получава bye {reason: "elsewhere"}. via е
-    BLUETOOTH или INTERNET — откъде е дошъл; device — отпечатъкът на
-    номера му (49-tomo.devices; "" — през Bluetooth). Връзката отвсякъде
-    вика attach() с Channel (сокет, който криптира — remote.py), след като
-    той покаже ключа и човекът пред компютъра го пусне. Под заключването на Link новият получава hello, целия чат
-    (transcript), черновата, thinking и hidden — така нищо не се разминава
-    с това, което идва след тях; телефон през Bluetooth получава и remote
-    {link}, ако връзката отвсякъде е отворена.
-  - set_remote(link): връзката отвсякъде се е сменила (None — затворена).
-    Пази се и се праща на телефона през Bluetooth (remote {link}) — така той
-    продължава отвсякъде, щом излезе от обхвата.
-  - drop(via, reason="closed", device=None): пуска телефона, ако е дошъл по
-    този път (връзката отвсякъде се затваря или ключът ѝ е сменен), с bye
-    {reason}; с device — само ако е това устройство (/link forget го
-    изключва с bye {reason: "denied"}).
+  - Link(name) сама не слуша никъде: телефоните и браузърите идват само
+    през връзката отвсякъде (remote.py). Без свързан телефон Tomo работи
+    както обикновено.
+  - attach(sock, address, device=""): нов телефон (или браузър) поема
+    връзката от стария, а старият получава bye {reason: "elsewhere"}.
+    device е отпечатъкът на номера му (49-tomo.devices). Връзката
+    отвсякъде вика attach() с Channel (сокет, който криптира — remote.py),
+    след като той покаже ключа и човекът пред компютъра го пусне. Под
+    заключването на Link новият получава hello, целия чат (transcript),
+    черновата, thinking и hidden — така нищо не се разминава с това, което
+    идва след тях.
+  - drop(reason="closed", device=None): пуска свързания телефон с bye
+    {reason} (връзката отвсякъде се затваря или ключът ѝ е сменен); с
+    device — само ако е това устройство (/link forget го изключва с bye
+    {reason: "denied"}).
   - За всеки телефон — две нишки: tomo-phone-in чете (Lines: по един JSON
     обект на ред; ред над LINE_LIMIT = 24 MB се пропуска), tomo-phone-out
     пише (първо опашката, после where, после look).
@@ -72,18 +66,6 @@ Tomo ходи така, както по работния плот: картин�
     файлът го няма). Номер, който връзката не е давала, не се приема (пазят
     се последните KNOWN_PICTURES = 2000).
 
-Bluetooth (Classic, RFCOMM, услуга с UUID-то на Tomo):
-  - Windows (WindowsListener): socket(AF_BLUETOOTH = 32, SOCK_STREAM,
-    BTPROTO_RFCOMM = 3) с SO_BTH_AUTHENTICATE и SO_BTH_ENCRYPT, на свободен
-    канал. Услугата се обявява на телефоните с WSASetServiceW (чрез ctypes;
-    windows_structs(): SOCKADDR_BTH — 30 байта, CSADDR_INFO — 40,
-    WSAQUERYSETW — 120 на x64) и се маха при затваряне (WindowsService).
-  - Linux (BluezListener): профил в BlueZ по D-Bus (jeepney):
-    ProfileManager1.RegisterProfile с UUID-то на Tomo, Role=server, канал
-    BLUEZ_CHANNEL = 22, RequireAuthentication; BlueZ вика
-    Profile1.NewConnection с готовата връзка (файлов дескриптор).
-  - TcpListener — същото по TCP, за тестовете.
-
 Затваряне: close() праща bye (без причина — Tomo се затваря), чака до
 BYE_SECS = 0,5 s телефонът да го получи и затваря (say_bye).
 
@@ -91,54 +73,48 @@ BYE_SECS = 0,5 s телефонът да го получи и затваря (sa
   компютър → телефон: hello {app, version, name, computer}, transcript
     {lines}, line {role, text, at, pictures}, draft {text}, thinking {on},
     hidden {on}, where {x, y, size, aspect}, look {image}, picture {id,
-    image}, remote {link} (само през Bluetooth), pong, waiting (само през
-    интернет: устройството чака да го пуснат — 48-tomo.remote), bye
-    {reason: elsewhere | closed | denied | unanswered | без}
-  телефон → компютър: hello {device, device_id, kind, version} (device_id и
-    kind се гледат само през интернет), say {text, pictures}, walk {x}, new_chat,
-    hide {on}, picture {id}, ping
+    image}, pong, waiting (преди hello: устройството чака да го пуснат —
+    48-tomo.remote), bye {reason: elsewhere | closed | denied | unanswered |
+    без}
+  телефон → компютър: hello {device, device_id, kind, version}, say {text,
+    pictures}, walk {x}, new_chat, hide {on}, picture {id}, ping
 Подробно — в началото на phone.py и в docs/archive.md (раздел 6.4).
 
 3. ОСНОВНИ ЕЛЕМЕНТИ
-  Link(name, listen=…) — start(), observe(event), commands(),
-      wants_look(now), send_look(...), send_where(...), attach(sock,
-      address, via, device), set_remote(link), drop(via, reason, device),
+  Link(name) — observe(event), commands(), wants_look(now), send_look(...),
+      send_where(...), attach(sock, address, device), drop(reason, device),
       close()
-  Phone — свързаният телефон: сокет, адрес, via, device, име, опашка за
+  Phone — свързаният телефон: сокет, адрес, device, име, опашка за
       писане, where, look
-  say_bye(phone, reason); BLUETOOTH, INTERNET; BYE_SECS = 0,5
-  bluetooth(name) → слушател; WindowsListener, WindowsService,
-      windows_structs(), BluezListener, TcpListener; Unavailable
+  say_bye(phone, reason); BYE_SECS = 0,5
   picture_id(path), encode(message), Lines, encode_look(pixels, size,
   scale), thumbnail(path), save_pictures(pictures)
-  SERVICE_UUID = 5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93, VERSION = 1,
-  LOOK_PX = 240, LOOK_SCALE = 2, LOOK_FPS = 10, LOOK_QUALITY = 75,
-  WHERE_HZ = 10, KEPT_LINES = 200, TEXT_LIMIT = 8000, LINE_LIMIT = 24 MB,
-  PICTURE_BYTES = 8 MB, PICTURE_EDGE = 640, KNOWN_PICTURES = 2000,
-  RETRY_SECS = 60, BLUEZ_CHANNEL = 22
+  VERSION = 1, LOOK_PX = 240, LOOK_SCALE = 2, LOOK_FPS = 10,
+  LOOK_QUALITY = 75, WHERE_HZ = 10, KEPT_LINES = 200, TEXT_LIMIT = 8000,
+  LINE_LIMIT = 24 MB, PICTURE_BYTES = 8 MB, PICTURE_EDGE = 640,
+  KNOWN_PICTURES = 2000
 
 4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
 Използва: events (BrainToUi събитията, които превежда в съобщения),
-attachments (pasted_dir, flatten, MAX_PER_MESSAGE), Pillow (WebP, JPEG),
-socket и ctypes (Windows), jeepney (само Linux).
-Използва се от: __main__ (създава Link — със слушател за Bluetooth, ако
-TOMO_PHONE е включено — и го затваря накрая), remote.py (предава му
-връзките отвсякъде: attach, set_remote, drop), body/app.py (всеки кадър),
+attachments (pasted_dir, flatten, MAX_PER_MESSAGE), Pillow (WebP, JPEG).
+Използва се от: __main__ (създава Link и го затваря накрая), remote.py
+(предава му връзките отвсякъде: attach, drop), body/app.py (всеки кадър),
 body/renderer.py (Framed — изгледът за картинката ѝ).
 
 5. ТЕСТОВЕ
-tests/test_phone.py (13 теста; телефонът се свързва по TCP, със същия
-протокол): чатът при свързване и всичко след това; бавна връзка получава
+tests/test_phone.py (12 теста; телефонът се свързва направо по TCP, със
+същия протокол, без тунела и криптирането): чатът при свързване и всичко
+след това; бавна връзка получава
 само последната чернова; телефонът може да поиска само позволеното;
 снимките от телефона стават поставени снимки; снимките от чата се пращат
 при поискване (640 px; непознат номер или изтрит файл — null); картинката
 и мястото ѝ (до 10 пъти в секунда, само при промяна); нов телефон поема
-връзката, bye при затваряне; без Bluetooth — без проблем; редовете и
-твърде дългите редове; разположението на структурите за WSASetService; в
-Windows — Bluetooth сокетите на Python и компютър без Bluetooth; тялото
-рисува малката Tomo на мястото ѝ (с истинския модел, OpenGL без прозорец —
-прескача се, ако няма EGL). Връзката отвсякъде (attach с INTERNET,
-set_remote, drop) — в tests/test_remote.py (виж 48-tomo.remote).
+връзката, bye при затваряне; без свързан телефон — без проблем;
+устройство, което вече не е пуснато, се изключва с bye {reason: "denied"};
+редовете и твърде дългите редове; тялото рисува малката Tomo на мястото ѝ
+(с истинския модел, OpenGL без прозорец — прескача се, ако няма EGL).
+Връзката отвсякъде (attach, drop) — в tests/test_remote.py (виж
+48-tomo.remote).
 
 6. ЗА ЕКИПА
 - Протоколът е на три места: тук, в android/…/Protocol.kt и в
@@ -148,6 +124,8 @@ set_remote, drop) — в tests/test_remote.py (виж 48-tomo.remote).
   минава през модела и защитите на командите.
 - Тялото не бива да чака връзката: писането е в собствена нишка и
   картинката се кодира там, а не в кадъра.
-- С истински телефон през Bluetooth връзката още не е пробвана. Ако не
-  тръгне, първо вижте tomo.log (редовете „phone: …“).
-- Изключва се с TOMO_PHONE=false (виж 02-tomo.config).
+- С истински телефон връзката още не е пробвана. Ако не тръгне, първо
+  вижте tomo.log (редовете „phone: …“).
+- По-рано телефонът можеше да идва и по Bluetooth (RFCOMM); това е махнато:
+  единственият път е връзката отвсякъде, с ключа ѝ и с одобряването на
+  устройствата.

@@ -1,12 +1,11 @@
 МОДУЛ: android/ (приложението за телефона)
 ЧАСТ: Телефонът — Kotlin, Jetpack Compose
 НАКРАТКО: Приложението за Android, което се свързва с Tomo на компютъра
-през Bluetooth наблизо или през интернет отвсякъде: умаленият екран с
-малката Tomo, а под него — чатът.
+през интернет, отвсякъде: умаленият екран с малката Tomo, а под него —
+чатът.
 
 1. ЗА КАКВО СЛУЖИ
-Дистанционно за Tomo на компютъра — от другия край на стаята или от
-другия край на света: същият чат,
+Дистанционно за Tomo на компютъра — от всяка точка на света: същият чат,
 малката Tomo, която ходи както на работния плот, писане и снимки от
 телефона, разходка с докосване, нов чат и скриване встрани. Самото Tomo
 работи само на компютъра — приложението е прозорец към него (компютърната
@@ -24,13 +23,12 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
 на GitHub.
 
 Екраните (ui/TomoApp.kt):
-  - горе: името, състоянието (точка и думи: „On <компютъра>, over
-    Bluetooth / over the internet“, „Connecting…“, „Can't reach … — trying
-    again“, „In use on another device“, „Waiting for <компютъра> to let
-    this phone in“, „Not let in on …“, „No answer on …“, „Not
-    connected“…) и менюто ⋮
+  - горе: името, състоянието (точка и думи: „On <компютъра>“,
+    „Connecting…“, „Can't reach … — trying again“, „In use on another
+    device“, „Waiting for <компютъра> to let this phone in“, „Not let in
+    on …“, „No answer on …“, „Not connected“…) и менюто ⋮
     („New chat“, „Hide at the side“ / „Come out“, „Internet link…“ —
-    прозорец с LinkCard, „Choose the computer (Bluetooth)“);
+    прозорец с LinkCard);
   - сцената (Stage): умаленият екран на компютъра в неговите пропорции
     (aspect от where) с пода отдолу, а върху него картинката ѝ (look) на
     мястото ѝ (where), плъзгана 120 ms между две обновявания. Докосване →
@@ -41,12 +39,11 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
     избледняват под сцената;
   - полето: „+“ (избирачът на снимки на системата, до 4), миниатюрите с ×,
     текстът и „Send“ (само при връзка);
-  - настройката (Setup, LazyColumn): бележка (например, че връзката е
-    затворена или стара), разрешението за Bluetooth, включването му,
-    списъкът със сдвоените устройства (компютрите — отбелязани) и как се
-    сдвоява телефонът, а под тях LinkCard — връзката отвсякъде: „Scan the
-    code“ (GmsBarcodeScanning, само QR), „Paste the link“ (от клипборда) и
-    „Forget this link“;
+  - настройката (Setup, докато приложението няма връзка — Status.NoLink):
+    бележка (например, че връзката е затворена или стара) и LinkCard —
+    връзката отвсякъде: какво е тя и как се взима (/link on в чата на
+    компютъра, после Allow там), „Scan the code“ (GmsBarcodeScanning, само
+    QR), „Paste the link“ (от клипборда) и „Forget this link“;
   - Elsewhere: друго устройство е поело връзката — чатът остава, а долу е
     „Use here“, който си я връща;
   - Waiting: компютърът пита дали да пусне телефона — чатът и бележка
@@ -55,41 +52,37 @@ compileSdk и targetSdk 35, minSdk 28 (Android 9 —
     чатът остава, а долу е „Ask again“.
 
 Състоянието (TomoModel.kt, AndroidViewModel, изпълнява TomoUi):
-  - Status: NeedsPermission, NoBluetooth, BluetoothOff, ChooseComputer,
+  - Status: NoLink (няма връзка за опитване — моли за нея),
     Connecting(failures), Connected, Waiting, Elsewhere,
     TurnedAway(unanswered);
   - номерът на телефона за Tomo (KEY_DEVICE_ID): Protocol.newDeviceId() —
     32 случайни байта (SecureRandom), base64url — направен веднъж и пазен
     в SharedPreferences; праща се в hello;
-  - избраният компютър, връзката отвсякъде (KEY_LINK) и пътят, който е
-    проработил последно (KEY_VIA), се помнят (SharedPreferences); start() и
+  - връзката отвсякъде (KEY_LINK) и името на компютъра, както Tomo го
+    казва в hello (KEY_NAME), се помнят (SharedPreferences); start() и
     stop() идват от onStart и onStop на MainActivity, а връзката остава още
     KEEP_MS = 60 s, след като приложението се скрие;
-  - keepLinked(): пътищата (ways()) — Bluetooth, ако има избран компютър,
-    разрешение и включен Bluetooth, и интернет, ако има връзка; първо
-    този, който е проработил последно. Bluetooth:
-    createRfcommSocketToServiceRecord(UUID-то на Tomo); интернет:
-    InternetConnection.open. Ако никой не стане — пак след 2, 4, 8, 16 s,
-    после на всеки MAX_WAIT_MS = 30 s (след изгубена връзка първият опит
-    е след 1 s);
+  - keepLinked(): InternetConnection.open с пазената връзка; ако не стане
+    — пак след 2, 4, 8, 16 s, после на всеки MAX_WAIT_MS = 30 s (след
+    изгубена връзка първият опит е след 1 s);
   - как е свършила връзката (Ending): LOST — наново; ELSEWHERE — Status
-    Elsewhere, без да си я връща сам; CLOSED (през интернет) и STALE
-    (4401) — връзката отвсякъде се забравя, с бележка как се взима
-    новата; DENIED и UNANSWERED — Status TurnedAway, без нов опит, докато
-    потребителят не натисне „Ask again“ (askAgain()); TOMO_CLOSING — пак,
-    както след LOST;
+    Elsewhere, без да си я връща сам; CLOSED и STALE (4401) — връзката
+    отвсякъде се забравя (letGo), с бележка как се взима новата, и
+    приложението моли за нея (NoLink); DENIED и UNANSWERED — Status
+    TurnedAway, без нов опит, докато потребителят не натисне „Ask again“
+    (askAgain()); TOMO_CLOSING — пак, както след LOST;
   - useLink(text) — връзка от сканиране, поставяне, страницата или споделяне
-    (InternetLink.parse); forgetLink(); useHere(); remote {link} от Tomo през
-    Bluetooth я запазва сам;
+    (InternetLink.parse): нова връзка се опитва веднага, а същата, докато
+    се използва, не прекъсва нищо; forgetLink() — забравя я и прекъсва;
+    useHere();
   - съобщенията от компютъра (Incoming) → редовете, черновата, thinking,
     hidden, where, look (WebP → картинка) и снимките (кеш от 30; Picture:
     Loading, Gone, Ready);
   - say(text, uris): снимките се четат с ImageDecoder, смаляват се до
     1600 px, прозрачното — върху бяло, JPEG с качество 85, base64.
-Връзките (Connection.kt): abstract class Connection(via) — общото: писане
-от отделна корутина, ping на всеки PING_MS = 15 s и затваряне след
-SILENT_MS = 40 s без нищо от компютъра (тогава моделът се свързва наново);
-BluetoothConnection — четене на редове (Dispatchers.IO).
+Връзката (Connection.kt): abstract class Connection — общото: писане от
+отделна корутина, ping на всеки PING_MS = 15 s и затваряне след
+SILENT_MS = 40 s без нищо от компютъра (тогава моделът се свързва наново).
 InternetConnection.kt: open(url, key) — OkHttp WebSocket (споделен
 OkHttpClient: 15 s за свързване, ping на 20 s), чака отварянето (до
 OPEN_MS = 20 s), праща 16 случайни байта, взима 16 от сървъра и извежда
@@ -101,27 +94,26 @@ AES/GCM/NoPadding, нонсът — брояч, до 24 MB на съобщени
 InternetLink.kt: InternetLink.parse(text) — намира връзката където и да е
 в текста (https://…#k=… или tomo://link?l=…), само https и само с 32-байтов
 ключ; toString() не показва ключа.
-Протоколът (Protocol.kt): Protocol (UUID-то, VERSION и съобщенията към
-компютъра), Role, Line и Incoming — Hello, Transcript, NewLine, Draft,
-Thinking, Hidden, Where, Look, Picture, Remote(link), Pong, Waiting,
-Bye(reason: ELSEWHERE, CLOSED, DENIED, UNANSWERED…); hello(device, id) —
-{device, device_id, kind: "app", version}; newDeviceId(), isDeviceId().
+Протоколът (Protocol.kt): Protocol (VERSION и съобщенията към компютъра),
+Role, Line и Incoming — Hello, Transcript, NewLine, Draft, Thinking, Hidden,
+Where, Look, Picture, Pong, Waiting, Bye(reason: ELSEWHERE, CLOSED, DENIED,
+UNANSWERED…); непознатото (и remote от по-стар Tomo) се пропуска;
+hello(device, id) — {device, device_id, kind: "app", version};
+newDeviceId(), isDeviceId().
 MainActivity.kt: take(intent) — връзката от страницата (VIEW tomo://link)
 или споделена от друго приложение (SEND text/plain) → useLink.
 
-Разрешения: BLUETOOTH_CONNECT (Android 12+), BLUETOOTH (до Android 11) и
-INTERNET. Bluetooth не е задължителен (uses-feature required="false"): без
-него приложението работи само през интернет. Без местоположение, без
-достъп до файловете и до камерата.
+Разрешения: само INTERNET (Android го дава при инсталирането). Без
+местоположение, без достъп до файловете и до камерата. (По-рано
+приложението можеше да се свързва и по Bluetooth; това е махнато.)
 
 3. ОСНОВНИ ФАЙЛОВЕ (app/src/main/java/dev/tomo/phone/)
   Protocol.kt     — съобщенията и разчитането им
-  Connection.kt   — общото на връзките (писане, ping, мълчание) и
-                    Bluetooth връзката
+  Connection.kt   — общото на връзката (писане, ping, мълчание)
   InternetConnection.kt — връзката през интернет (OkHttp WebSocket)
   Seal.kt         — криптирането: HKDF-SHA256, AES-256-GCM
   InternetLink.kt — връзката отвсякъде: адресът и ключът
-  TomoModel.kt    — състоянието, кой път, свързването, снимките
+  TomoModel.kt    — състоянието, връзката, свързването, снимките
   TomoUi.kt       — какво интерфейсът показва и какво може (за да може
                     екранът да се рисува и с примерни данни)
   MainActivity.kt — екранът; тъмните системни ленти
@@ -137,11 +129,11 @@ INTERNET. Bluetooth не е задължителен (uses-feature required="fal
 Cloudflare tunnel“ (виж 39-инсталиране-и-CI).
 
 5. ТЕСТОВЕ
-app/src/test/java/dev/tomo/phone/ (26 теста):
-  ProtocolTest.kt (11) — ред със снимка, целият чат, hello, мястото и
-    картинката ѝ, снимка, която я няма, пропускането на непознатото, bye с
-    причината (и denied, unanswered), waiting, remote, номерът на
-    устройството, съобщенията, които телефонът праща;
+app/src/test/java/dev/tomo/phone/ (25 теста):
+  ProtocolTest.kt (10) — ред със снимка, целият чат, hello, мястото и
+    картинката ѝ, снимка, която я няма, пропускането на непознатото (и на
+    remote от по-стар Tomo), bye с причината (и denied, unanswered),
+    waiting, номерът на устройството, съобщенията, които телефонът праща;
   SealTest.kt (5) — HKDF, ключовете и запечатан ред (със същите вектори
     като Python и страницата), дълъг ред на части, чуждото не се отваря,
     броячът в нонса;
@@ -169,5 +161,5 @@ app/src/test/java/dev/tomo/phone/ (26 теста):
   InternetConnection.kt + remote.py + remote.html (виж 48-tomo.remote).
 - Връзката отвсякъде е като парола: не я пишете в журнала (toString() на
   InternetLink е без ключа).
-- Тежката работа (Bluetooth, декодиране на снимки) е извън главната нишка
+- Тежката работа (връзката, декодиране на снимки) е извън главната нишка
   — екранът не бива да чака.

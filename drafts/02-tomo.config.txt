@@ -28,8 +28,11 @@ python-dotenv зарежда .env, без да презаписва вече з�
                        persona_name, character_path,
                        data_dir, audit_log_path, scripts_dir, assets_dir,
                        allow_command_execution, extra_allowed_commands,
-                       grammar, grammar_model (TOMO_GRAMMAR, TOMO_GRAMMAR_MODEL:
-                       проверката на българския и малкият ѝ модел),
+                       bggpt, bggpt_model (TOMO_BGGPT, True;
+                       TOMO_BGGPT_MODEL, DEFAULT_BGGPT_MODEL: BgGPT пише
+                       българските отговори — виж 44-tomo.bulgarian;
+                       старите имена TOMO_GRAMMAR и TOMO_GRAMMAR_MODEL
+                       още се четат),
                        allow_screen, use_mouse (TOMO_USE_MOUSE: дали Tomo отваря и затваря
                        приложения с мишката, пред очите на потребителя),
                        wake_word, embeddings ("ngram"),
@@ -37,8 +40,6 @@ python-dotenv зарежда .env, без да презаписва вече з�
                        чатове), archive_model (TOMO_ARCHIVE_MODEL,
                        DEFAULT_ARCHIVE_MODEL = "embeddinggemma-2": моделът
                        в Ollama, който прави векторите му),
-                       phone (TOMO_PHONE, True: връзката с телефона по
-                       Bluetooth),
                        remote (TOMO_REMOTE, False: връзката отвсякъде да се
                        отваря при всяко стартиране),
                        cloudflared (TOMO_CLOUDFLARED: пътят до програмата на

@@ -4,16 +4,16 @@
 браузър — през временен тунел на Cloudflare, с криптиране от край до край.
 
 1. ЗА КАКВО СЛУЖИ
-Bluetooth стига до другия край на стаята; тази връзка — до всяка точка на
-света. След /link on Tomo отваря временен адрес в интернет
+Това е единственият път до Tomo за телефона и браузърите — от всяка точка
+на света. След /link on Tomo отваря временен адрес в интернет
 (https://<думи>.trycloudflare.com — без акаунт, без домейн, без отваряне на
 портове на рутера) и дава връзка: адреса и ключ след #k=, като текст и като
 QR код. С нея приложението за телефона (47-android) и всеки браузър стигат
-до Tomo и правят същото, което телефонът прави през Bluetooth: чатът,
-снимките, малката Tomo, разходката, нов чат, скриване. Връзката е затворена,
-докато потребителят не я поиска. Връзката сама не стига: ново устройство
-влиза само ако човекът пред компютъра го пусне (Allow / Deny, с „Remember
-my choice“ — 49-tomo.devices и 50-tomo.body.asking).
+до Tomo (46-tomo.phone): чатът, снимките, малката Tomo, разходката, нов
+чат, скриване. Връзката е затворена, докато потребителят не я поиска.
+Връзката сама не стига: ново устройство влиза само ако човекът пред
+компютъра го пусне (Allow / Deny, с „Remember my choice“ — 49-tomo.devices
+и 50-tomo.body.asking).
 
 2. КАК РАБОТИ
 Remote (едно за цялото приложение; създава го __main__) — отваря и затваря
@@ -22,9 +22,9 @@ Remote (едно за цялото приложение; създава го __m
     порт, собствените настройки за cloudflared (<данни>/cloudflared.yml —
     без тях тунел на потребителя в ~/.cloudflared би взел мястото на
     временния) и Tunnel;
-  - stop(): спира тунела и сървъра; свързаният през интернет получава
-    bye {reason: "closed"}, а телефонът през Bluetooth — remote {link: null};
-    отговорите за браузъри се забравят (devices.moved(None));
+  - stop(): спира тунела и сървъра; свързаният получава
+    bye {reason: "closed"}; отговорите за браузъри се забравят
+    (devices.moved(None));
   - renew(): нов ключ (/link new) — старата връзка спира да работи, а който
     е дошъл с нея, се изключва; адресът остава;
   - state() → State(on, link, problem, retry_in); watch(callback) — slash.py
@@ -33,8 +33,7 @@ Remote (едно за цялото приложение; създава го __m
     адресът се смени, devices.moved(адресът): браузърът на нов адрес е ново
     устройство;
   - forget(choices) — /link forget: devices.forget и изключване на такова
-    устройство, ако е свързано (phone.Link.drop(INTERNET, "denied",
-    device=…)).
+    устройство, ако е свързано (phone.Link.drop("denied", device=…)).
 
 Server — websockets (синхронният сървър, с ping на 20 s), само на
 127.0.0.1:
@@ -55,8 +54,8 @@ Server — websockets (синхронният сървър, с ping на 20 s), 
     връзка (→ bye elsewhere). IP е заглавието Cf-Connecting-Ip от
     Cloudflare, само със знаците на IP адрес (до 45). Пуснатият Channel
     (сокет, който запечатва и отваря — Sealer, Opener) отива в
-    phone.Link.attach(channel, "internet <IP>", INTERNET, device.key) —
-    оттам нататък това е телефон като всеки друг;
+    phone.Link.attach(channel, "internet <IP>", device.key) — оттам
+    нататък това е телефонът (новият поема мястото на стария);
   - до MAX_HANDSHAKES = 8 връзки наведнъж показват ключа, всяка за
     HANDSHAKE_SECS = 15 s и с първо съобщение до HELLO_LIMIT = 16 KB;
   - rekey() и close() казват на чакащите (waiting) bye {reason: "closed"},
@@ -138,7 +137,7 @@ remote.html — страницата: една HTML страница без въ
   REACH_SECS = 90, REACH_EVERY = 2, REFRESH_DAYS = 90
 
 4. ВРЪЗКИ С ДРУГИТЕ МОДУЛИ
-Използва: phone (Link.attach, set_remote, drop; INTERNET, LINE_LIMIT, encode),
+Използва: phone (Link.attach, drop; LINE_LIMIT, encode),
 devices (Device, Devices, Choice, ASK_SECS — кой влиза),
 websockets (сървърът), cryptography (AES-GCM), httpx (изтеглянето и
 проверката на адреса), segno (QR кодът), ctypes (job object в Windows).
@@ -150,13 +149,13 @@ forget), config (remote, cloudflared, tools_dir).
 android/…/InternetConnection.kt, Seal.kt, InternetLink.kt (приложението).
 
 5. ТЕСТОВЕ
-tests/test_remote.py (36; cloudflared е подменен със скрипт, който пише
+tests/test_remote.py (35; cloudflared е подменен със скрипт, който пише
 същите редове; на прозорчето отговаря самият тест — let_in): криптирането — векторите, общи със страницата и
 приложението (KEY = bytes(range(32)), нонсовете 0x20…/0x30…, запечатаният
 hello), дълъг ред на части, чуждото не се отваря; връзката и ключът след #;
 страницата и политиката ѝ (и от CRLF checkout); телефон с ключа и без него
 (4401, а свързаният остава); поемането на връзката; новият ключ изключва
-стария; телефонът през Bluetooth получава връзката; какво казва cloudflared;
+стария; какво казва cloudflared;
 опитите отново; връзката се дава, щом адресът отговаря (или с бележка);
 откъде е cloudflared; в Windows — job object; /link on, off, new; QR кодът;
 кой влиза: waiting и запомненото, Deny със и без отметката, Allow без нея

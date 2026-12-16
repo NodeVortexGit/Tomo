@@ -6,13 +6,11 @@
 как GitHub проверява и сглобява всичко.
 
 1. pyproject.toml — ПАКЕТИТЕ
-  Основни (мозък + тяло): httpx, python-dotenv, chromadb, numpy, spylls,
-    pillow, glfw, moderngl, imgui-bundle; за връзката отвсякъде —
-    websockets (поне 15: в синхронния ѝ сървър има ping), cryptography и
-    segno (QR кодът); само в Linux и jeepney (връзката с телефона минава
-    през BlueZ по D-Bus — phone.py; в Windows Bluetooth сокетите са в самия
-    Python). Програмата cloudflared не е пакет: Tomo я изтегля сам при
-    първото /link on (48-tomo.remote).
+  Основни (мозък + тяло): httpx, python-dotenv, chromadb, numpy, pillow,
+    glfw, moderngl, imgui-bundle; за връзката отвсякъде — websockets (поне
+    15: в синхронния ѝ сървър има ping), cryptography и segno (QR кодът).
+    Програмата cloudflared не е пакет: Tomo я изтегля сам при първото
+    /link on (48-tomo.remote).
   Допълнения:
     speech — piper-tts, torch, torchaudio, soundfile, miocodec (от GitHub, на
              фиксиран commit), vosk, onnx-asr[cpu,hub], sounddevice (без Linux);
@@ -32,17 +30,20 @@
 Всяка настройка с обяснение (виж 02-tomo.config и docs/archive.md, раздел 5).
 Инсталаторите го копират като .env, ако такъв още няма. Нови: TOMO_ARCHIVE
 (архивът на чатовете, вкл.), TOMO_ARCHIVE_MODEL (embeddinggemma-2; друг модел
-започва архива отначало), TOMO_PHONE (връзката с телефона, вкл.),
-TOMO_REMOTE (връзката отвсякъде при всяко стартиране, изкл.) и
-TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
+започва архива отначало), TOMO_BGGPT (BgGPT пише българските отговори,
+вкл.) и TOMO_BGGPT_MODEL (моделът му в Ollama; старите имена TOMO_GRAMMAR
+и TOMO_GRAMMAR_MODEL още се четат), TOMO_REMOTE (връзката отвсякъде при
+всяко стартиране, изкл.) и TOMO_CLOUDFLARED (пътят до cloudflared, ако не
+е в PATH).
 
 3. WINDOWS — packaging/windows/
   tomo.iss      — Inno Setup 6: инсталира за текущия потребител (без
                   администраторски права) в %LOCALAPPDATA%\Programs\Tomo:
                   кода (tomo/, scripts/), моделите на персонажите,
-                  pyproject.toml, README.md, LICENSE, .env, речника за
-                  българския (assets/grammar), страницата за браузъра
-                  (tomo\*.html), uv.exe и двата скрипта по-долу.
+                  pyproject.toml, README.md, LICENSE, .env, страницата
+                  за браузъра (tomo\*.html), uv.exe и двата скрипта
+                  по-долу. При обновяване трие старата проверка на
+                  българския (tomo\grammar.py и assets\grammar).
                   Две отметки (задачи), и двете включени:
                     models — гласът, „Hey Tomo“ и камерата (около 2 GB);
                     model  — Ollama и трите модела (около 12 GB).
@@ -66,7 +67,7 @@ TOMO_CLOUDFLARED (пътят до cloudflared, ако не е в PATH).
                   LLAMA_ARG_CACHE_RAM=0 и LLAMA_ARG_CTX_CHECKPOINTS=4
                   (без тях Gemma 4 може да блокира за минути), рестартира
                   Ollama и изтегля трите модела: gemma4:12b-it-qat (мозъкът),
-                  BgGPT-Gemma-3-4B (проверката на българския) и
+                  BgGPT-Gemma-3-4B (българските отговори) и
                   embeddinggemma-2 (архивът на чатовете). Може да се пусне
                   отново — каквото вече го има, остава. С -NoModels прави
                   всичко без моделите (за CI).

@@ -21,8 +21,9 @@ run_loop() при стартиране:
      архива на чатовете: archive = ai.archive = Archive(cfg, db, ai.server)
      (45-tomo.archive);
   4) във фонов режим: ai.warm_up() (моделът се зарежда в Ollama веднага, не
-     при първия въпрос), grammar.warm_up() (речникът и малкият модел за
-     проверка на българския — на процесора), speech.warm_up() (двата помощни процеса зареждат
+     при първия въпрос), ai.bulgarian.warm_up() (BgGPT, който пише
+     българските отговори, се зарежда на процесора — 44-tomo.bulgarian),
+     speech.warm_up() (двата помощни процеса зареждат
      гласовете си веднага) и scan_catalog() (сканиране на приложенията на
      всеки 120 s, записва се само при промяна); archive.warm_up() (моделът на
      архива се зарежда в Ollama веднага) и archive.run(memory.quiet_for) —
@@ -48,7 +49,9 @@ run_loop() при стартиране:
                     после handle_user_text(): връща репликата (със снимките)
                     в чата, пита модела (ai.respond — с текущия чат и с
                     LiveReply: отговорът се показва като ChatDraft, докато
-                    се пише, а гласът го чете изречение по изречение),
+                    се пише, а гласът го чете изречение по изречение; на
+                    съобщение на български това е българският, докато BgGPT
+                    го пише — английският отговор на модела не се показва),
                     записва двете реплики в текущия чат (репликата на Tomo
                     носи и снимките, които е показала от стари чатове —
                     ai.take_shown), показва отговора и казва на глас
@@ -103,8 +106,8 @@ BrainHandle носи и две неща, споделени с тялото: bod
   IDLE_SECS = 300 s, MEMORY_BACKLOG = 10
 
 4. ВРЪЗКИ
-Използва: ai, db, archive, commands, speech, wake, health, characters, apps,
-language, events, config, hands (BodyState).
+Използва: ai (и през него bulgarian), db, archive, commands, speech, wake,
+health, characters, apps, language, events, config, hands (BodyState).
 Използва се от: __main__ (и тестовото пускане на цялото приложение).
 
 5. ТЕСТОВЕ
