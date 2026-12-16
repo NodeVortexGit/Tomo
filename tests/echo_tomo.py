@@ -114,7 +114,7 @@ def main() -> None:
     tunnel = "--tunnel" in args
     args = [a for a in args if a != "--tunnel"]
     port = int(args[0]) if args else 8765
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     link.observe(Chat(ChatLine(Role.USER, "I have cheese", at_ms=1_775_030_400_000)))
     server = remote.Server(link, KEY, answering(Devices()), port=port)
     print(f"echo Tomo on ws://127.0.0.1:{server.port}/link", flush=True)

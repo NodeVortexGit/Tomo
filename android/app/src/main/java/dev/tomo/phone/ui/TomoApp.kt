@@ -1,12 +1,8 @@
 package dev.tomo.phone.ui
 
-import android.Manifest
-import android.bluetooth.BluetoothAdapter
 import android.content.Context
-import android.content.Intent
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,8 +39,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,12 +100,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.tomo.phone.Computer
 import dev.tomo.phone.Picture
 import dev.tomo.phone.Role
 import dev.tomo.phone.Status
 import dev.tomo.phone.TomoUi
-import dev.tomo.phone.Via
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -166,18 +158,14 @@ private fun TopBar(model: TomoUi) {
     var menu by remember { mutableStateOf(false) }
     var linkCard by remember { mutableStateOf(false) }
     val computer = model.computerName.ifBlank { "the computer" }
-    val way = if (model.via == Via.INTERNET) "over the internet" else "over Bluetooth"
     val (dot, words) = when (val status = model.status) {
-        Status.Connected -> Accent to "On $computer, $way"
+        Status.Connected -> Accent to "On $computer"
         is Status.Connecting ->
-            Amber to if (status.failures == 0) "Connecting to $computer $way…" else "Can't reach $computer — trying again"
+            Amber to if (status.failures == 0) "Connecting to $computer…" else "Can't reach $computer — trying again"
         Status.Waiting -> Amber to "Waiting for $computer to let this phone in"
         Status.Elsewhere -> NameGrey to "In use on another device"
         is Status.TurnedAway -> Danger to if (status.unanswered) "No answer on $computer" else "Not let in on $computer"
-        Status.ChooseComputer -> NameGrey to "Not connected"
-        Status.NeedsPermission -> Danger to "Needs Bluetooth permission"
-        Status.BluetoothOff -> Danger to "Bluetooth is off"
-        Status.NoBluetooth -> NameGrey to "Not connected"
+        Status.NoLink -> NameGrey to "Not connected"
     }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
@@ -205,9 +193,6 @@ private fun TopBar(model: TomoUi) {
                     onClick = { menu = false; model.hide(!model.hidden) },
                 )
                 DropdownMenuItem(text = { Text("Internet link…") }, onClick = { menu = false; linkCard = true })
-                DropdownMenuItem(
-                    text = { Text("Choose the computer (Bluetooth)") }, onClick = { menu = false; model.chooseAnother() },
-                )
             }
         }
     }
@@ -280,22 +265,18 @@ private fun Stage(model: TomoUi, modifier: Modifier) {
 private fun stageNote(model: TomoUi): String {
     val computer = model.computerName.ifBlank { "the computer" }
     return when (val status = model.status) {
-        is Status.Connecting -> when {
-            status.failures == 0 -> "Connecting to ${model.name} on $computer…"
-            model.trying == listOf(Via.BLUETOOTH) ->
-                "$computer isn't answering. Is ${model.name} running there, with Bluetooth on? Trying again…"
-            Via.BLUETOOTH !in model.trying ->
-                "${model.name} isn't answering at its internet link" + (model.problem?.let { " ($it)" } ?: "") +
-                    ". Is it running, with the link open? When ${model.name} starts again, its link is new: " +
-                    "scan it again (⋮ › Internet link). Trying again…"
-            else -> "${model.name} isn't answering, over Bluetooth or the internet. Trying again…"
+        is Status.Connecting -> if (status.failures == 0) {
+            "Connecting to ${model.name} on $computer…"
+        } else {
+            "${model.name} isn't answering at its internet link" + (model.problem?.let { " ($it)" } ?: "") +
+                ". Is it running, with the link open? When ${model.name} starts again, its link is new: " +
+                "scan it again (⋮ › Internet link). Trying again…"
         }
         Status.Waiting -> "${model.name} is asking on $computer whether to let this phone in: choose Allow there."
         Status.Elsewhere -> "${model.name} is open on another device now."
         is Status.TurnedAway -> turnedAway(model, status)
         // What to do is asked below; up here, what this is for.
-        Status.ChooseComputer, Status.NeedsPermission, Status.BluetoothOff, Status.NoBluetooth ->
-            "Once connected, ${model.name} walks about here as on your computer's screen. Tap to send her walking."
+        Status.NoLink -> "Once connected, ${model.name} walks about here as on your computer's screen. Tap to send her walking."
         Status.Connected -> ""
     }
 }
@@ -510,61 +491,12 @@ private fun Thumbnail(uri: Uri, remove: () -> Unit) {
     }
 }
 
-/**
- * Before there's a way to Tomo: over Bluetooth — permission, Bluetooth on,
- * and which computer — or, from anywhere, the internet link.
- */
+/** Before there's a way to Tomo: its internet link, scanned or pasted. */
 @Composable
 private fun Setup(model: TomoUi, modifier: Modifier) {
-    val context = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.refresh() }
-    val enable = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.refresh() }
-    var computers by remember(model.status) { mutableStateOf(model.computers()) }
     LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         model.notice?.let { notice -> item { Notice(notice) } }
-        when (model.status) {
-            Status.NeedsPermission -> item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Note("Near the computer, this app reaches ${model.name} over Bluetooth — with the devices this phone is paired with only.")
-                    Button(onClick = { permission.launch(Manifest.permission.BLUETOOTH_CONNECT) }, colors = accented()) {
-                        Text("Allow")
-                    }
-                    TextButton(onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                        )
-                    }) { Text("Open the app's settings", color = Accent) }
-                }
-            }
-            Status.BluetoothOff -> item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Note("Bluetooth is off.")
-                    Button(onClick = { enable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }, colors = accented()) {
-                        Text("Turn Bluetooth on")
-                    }
-                }
-            }
-            Status.NoBluetooth -> item { Note("This phone has no Bluetooth: ${model.name} is reached through its internet link.") }
-            else -> computers(model, computers) { computers = model.computers() }
-        }
         item { LinkCard(model) }
-    }
-}
-
-private fun LazyListScope.computers(model: TomoUi, computers: List<Computer>, lookAgain: () -> Unit) {
-    item {
-        Text("Which computer is ${model.name} on?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    }
-    items(computers) { computer -> ComputerRow(computer) { model.choose(computer) } }
-    item {
-        Column {
-            Note(
-                (if (computers.isEmpty()) "This phone isn't paired with anything yet. " else "Not in the list? ") +
-                    "Pair the phone with the computer first — on Windows: Settings › Bluetooth & devices › Add device › " +
-                    "Bluetooth, with this phone's Bluetooth settings open — then come back here.",
-            )
-            TextButton(onClick = lookAgain) { Text("Look again", color = Accent) }
-        }
     }
 }
 
@@ -586,15 +518,16 @@ private fun LinkCard(model: TomoUi, done: () -> Unit = {}) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("From anywhere: the internet link", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("${model.name}'s internet link", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         val host = model.linkHost
         Note(
             if (host != null) {
                 "${model.name}'s link: $host. A new one — after /link new, or when ${model.name} starts again — " +
-                    "comes over Bluetooth by itself, or is scanned here the same way."
+                    "is scanned here the same way."
             } else {
-                "Away from the computer, ${model.name} is reached through Cloudflare: type /link on in ${model.name}'s " +
-                    "chat on the computer, then scan the QR code it shows — or paste the link."
+                "This app reaches ${model.name} through a Cloudflare tunnel, from anywhere: type /link on in " +
+                    "${model.name}'s chat on the computer, then scan the QR code it shows — or paste the link. " +
+                    "The first time, choose Allow there to let this phone in."
             },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -666,21 +599,6 @@ private fun Notice(text: String) {
         text, color = SystemText, fontSize = 14.sp,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SystemBubble).padding(12.dp),
     )
-}
-
-@Composable
-private fun ComputerRow(computer: Computer, choose: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).clickable(onClick = choose)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(computer.name, color = Color.White, fontSize = 16.sp)
-            Text(computer.address, color = NameGrey, fontSize = 12.sp)
-        }
-        if (computer.isComputer) Text("computer", color = Accent, fontSize = 12.sp)
-    }
 }
 
 @Composable

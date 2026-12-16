@@ -1,13 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Bluetooth, near the computer; without it, the internet link alone. -->
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-
-    <!-- Connecting to a paired computer: BLUETOOTH up to Android 11, then BLUETOOTH_CONNECT. -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Tomo's internet link (a Cloudflare quick tunnel to the computer). -->
+    <!-- Tomo's internet link (a Cloudflare quick tunnel to the computer): the app's only way to Tomo. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

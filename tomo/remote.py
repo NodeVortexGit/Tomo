@@ -73,7 +73,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from .devices import ASK_SECS, Choice, Device, Devices
-from .phone import INTERNET, LINE_LIMIT, Link, encode
+from .phone import LINE_LIMIT, Link, encode
 
 log = logging.getLogger(__name__)
 
@@ -379,7 +379,7 @@ class Server:
         if outcome == ALLOWED:
             with self.lock:
                 if self.key is key and not self.closing.is_set():
-                    self.link.attach(channel, f"internet {who}" if who else "internet", INTERNET, device.key)
+                    self.link.attach(channel, f"internet {who}" if who else "internet", device.key)
                 else:
                     outcome = CLOSED  # a new key, or closing, meanwhile
         if outcome == ALLOWED:
@@ -469,7 +469,7 @@ class Server:
         with self.lock:
             self.key = key
             waiting = list(self.waiting)
-            self.link.drop(INTERNET)
+            self.link.drop()
         for channel in waiting:
             farewell(channel, CLOSED)
 
@@ -477,7 +477,7 @@ class Server:
         with self.lock:
             self.closing.set()
             waiting = list(self.waiting)
-            self.link.drop(INTERNET)
+            self.link.drop()
         for channel in waiting:
             farewell(channel, CLOSED)
         self.server.shutdown()
@@ -787,9 +787,8 @@ class State:
 class Remote:
     """Tomo's internet link: the server, the tunnel and the key, opened and
     closed as asked (slash.py's /link). ``link`` is the phone link the
-    connections are handed to, and told the link for a phone on Bluetooth;
-    ``devices``, who may come (kept in ``devices.json`` in ``data_dir``);
-    ``watch`` hears of each change."""
+    connections are handed to; ``devices``, who may come (kept in
+    ``devices.json`` in ``data_dir``); ``watch`` hears of each change."""
 
     def __init__(self, link: Link, data_dir: Path, tools: Path, chosen: Path | None = None,
                  program: Callable[[], list[str]] | None = None) -> None:
@@ -846,7 +845,6 @@ class Remote:
         tunnel.stop()
         server.close()
         self.devices.moved(None)
-        self.link.set_remote(None)
         log.info("the internet link is closed")
         self._tell()
 
@@ -858,8 +856,6 @@ class Remote:
                 return
             self.key = make_key()
             self.server.rekey(self.key)
-            link = self.state().link
-        self.link.set_remote(link)
         log.info("the internet link has a new key")
         self._tell()
 
@@ -871,10 +867,8 @@ class Remote:
             moved = address != self.address
             self.address, self.problem = address, problem
             self.retry_at = time.monotonic() + wait if wait > 0 else 0.0
-            link = self.state().link
         if moved:
             self.devices.moved(address)
-            self.link.set_remote(link)
         self._tell()
 
     def forget(self, choices: list[Choice]) -> None:
@@ -882,7 +876,7 @@ class Remote:
         one of them using Tomo now is let go."""
         self.devices.forget(choices)
         for choice in choices:
-            self.link.drop(INTERNET, "denied", device=choice.device.key)
+            self.link.drop("denied", device=choice.device.key)
 
     def _tell(self) -> None:
         state = self.state()

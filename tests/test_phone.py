@@ -1,12 +1,12 @@
 """The phone link (phone.py): what the phone is told and what it may ask for
-— over TCP on this computer here; over Bluetooth it's the same stream."""
+— over TCP on this computer here; through the internet link (remote.py)
+it's the same lines, sealed."""
 
 import base64
-import ctypes
 import io
 import json
 import socket
-import sys
+import threading
 import time
 from pathlib import Path
 
@@ -87,16 +87,29 @@ def requests(link, until: str, count: int = 1, timeout: float = 5.0) -> list[dic
 
 @pytest.fixture
 def link():
-    listener = phone.TcpListener()
-    link = phone.Link("Tomo", listen=lambda name: listener).start()
-    link.address = listener.address
+    """The link, with each TCP connection to ``link.address`` handed to it as
+    the internet link hands over its phones."""
+    link = phone.Link("Tomo")
+    server = socket.create_server(("127.0.0.1", 0))
+    link.address = server.getsockname()
+
+    def handing_over() -> None:
+        try:
+            while True:
+                sock, (host, port) = server.accept()
+                link.attach(sock, f"{host}:{port}", device="device-key")
+        except OSError:
+            pass  # closed: the test is over
+
+    threading.Thread(target=handing_over, daemon=True).start()
     yield link
     link.close()
+    server.close()
 
 
 def connect(link) -> Client:
     client = Client(link.address)
-    for kind in ("hello", "remote", "transcript", "thinking", "hidden"):
+    for kind in ("hello", "transcript", "thinking", "hidden"):
         client.next(kind)
     return client
 
@@ -116,7 +129,6 @@ def test_a_phone_is_shown_the_chat_as_it_is(link):
     client = Client(link.address)
     hello = client.next("hello")
     assert (hello["app"], hello["version"], hello["name"]) == ("tomo", phone.VERSION, "Tomo")
-    assert client.next("remote")["link"] is None  # the internet link isn't open
     lines = client.next("transcript")["lines"]
     assert [(line["role"], line["text"], line["at"], line["pictures"]) for line in lines] == [
         ("user", "I have cheese", 1, []), ("assistant", "Nice", 2, []), ("user", "Do I have cheese?", 3, [])]
@@ -258,17 +270,23 @@ def test_a_new_phone_takes_over_and_tomo_says_bye_when_closing(link):
     assert second.closed()
 
 
-def test_no_bluetooth_is_no_trouble():
-    def unavailable(name):
-        raise phone.Unavailable("no radio")
-
-    link = phone.Link("Tomo", listen=unavailable).start()
+def test_no_phone_is_no_trouble():
+    link = phone.Link("Tomo")
     assert not link.connected and not link.wants_look() and link.commands() == []
     link.observe(Chat(ChatLine(Role.USER, "hello")))  # kept for later
     link.send_where(0.5, 0.5, 0.3, 1.5)
+    link.drop()
     link.close()
-    link.thread.join(timeout=2)
-    assert not link.thread.is_alive()
+
+
+def test_a_device_no_longer_let_in_is_let_go_and_told_so(link):
+    client = connect(link)
+    link.drop("denied", device="another device")  # not the one using Tomo now
+    link.observe(Thinking(False))
+    assert client.nothing_but("thinking") == {"type": "thinking", "on": False}
+    link.drop("denied", device="device-key")
+    assert client.next("bye") == {"type": "bye", "reason": "denied"}
+    assert client.closed() and not link.connected
 
 
 def test_lines_come_whole_and_too_long_ones_are_dropped():
@@ -279,26 +297,6 @@ def test_lines_come_whole_and_too_long_ones_are_dropped():
     assert lines.feed(b"x" * 50) == []
     assert lines.feed(b'xx\n{"type": "c"}\n') == [{"type": "c"}]  # …to its end
     assert lines.feed(b'"just a string"\n{"type": "d"}\n') == [{"type": "d"}]
-
-
-@pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason="laid out for 64-bit Windows")
-def test_the_service_record_is_laid_out_as_winsock_has_it():
-    guid, sockaddr_bth, csaddr_info, wsa_query_set = phone.windows_structs()
-    assert (ctypes.sizeof(sockaddr_bth), ctypes.sizeof(csaddr_info), ctypes.sizeof(wsa_query_set)) == (30, 40, 120)
-    u = phone.SERVICE_UUID
-    g = guid(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
-    assert bytes(g) == u.bytes_le  # a GUID is the UUID with its first three fields little-endian
-    assert sockaddr_bth.port.offset == 26
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own Bluetooth sockets")
-def test_windows_python_has_bluetooth_sockets_and_a_computer_without_a_radio_is_fine():
-    assert (socket.AF_BLUETOOTH, socket.BTPROTO_RFCOMM) == (32, 3)
-    try:
-        listener = phone.WindowsListener("Tomo")
-    except phone.Unavailable:
-        return  # no radio (the CI's machines)
-    listener.close()
 
 
 # ---- the body's side: her picture for the phone, drawn as the body draws her ---------------------

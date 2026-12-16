@@ -25,7 +25,7 @@ from tomo.devices import Devices
 from tomo.events import Chat, ChatLine, Role
 from tomo.slash import Slash
 
-from test_phone import Client, requests
+from test_phone import requests
 
 KEY = bytes(range(32))
 CLIENT_NONCE = bytes(range(0x20, 0x30))
@@ -185,7 +185,7 @@ def let_in(devices: Devices) -> Devices:
 
 @pytest.fixture
 def served():
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     server = remote.Server(link, KEY, let_in(Devices()))
     yield link, server
     server.close()
@@ -195,7 +195,7 @@ def served():
 @pytest.fixture
 def asking(tmp_path):
     """The server, with no one answering but the test: (link, server, devices)."""
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     devices = Devices(tmp_path / "devices.json")
     server = remote.Server(link, KEY, devices)
     yield link, server, devices
@@ -233,14 +233,13 @@ def test_the_page_from_a_windows_checkout_is_read_as_a_browser_reads_it(tmp_path
     assert remote.page() == lf and remote.page_policy(remote.page()) == remote.page_policy(lf)
 
 
-def test_with_the_key_a_phone_gets_in_and_talks_as_over_bluetooth(served):
+def test_with_the_key_a_phone_gets_in_and_talks_to_tomo(served):
     link, server = served
     link.observe(Chat(ChatLine(Role.USER, "I have cheese", at_ms=1)))
     client = WebClient(server.port, KEY)
     hello = client.next("hello")
     assert (hello["app"], hello["name"]) == ("tomo", "Tomo")
     assert [line["text"] for line in client.next("transcript")["lines"]] == ["I have cheese"]
-    assert not any(m["type"] == "remote" for m in client.got)  # the link: for Bluetooth only
     got = requests(link, "connected")
     assert got[-1]["name"] == "test"
     client.send(type="say", text="Do I have cheese?", pictures=[])
@@ -305,20 +304,6 @@ def test_a_new_key_lets_go_of_whoever_came_with_the_old_one(served):
     renewed = WebClient(server.port, bytes(range(1, 33)))
     renewed.next("hello")
     renewed.close()
-
-
-def test_a_phone_on_bluetooth_is_given_the_link():
-    listener = phone.TcpListener()
-    link = phone.Link("Tomo", listen=lambda name: listener).start()
-    try:
-        link.set_remote(LINK)
-        client = Client(listener.address)
-        assert client.next("remote")["link"] == LINK
-        link.set_remote(None)
-        assert client.next("remote")["link"] is None
-        client.close()
-    finally:
-        link.close()
 
 
 # ---- the devices let in -------------------------------------------------------------------------
@@ -612,7 +597,7 @@ def test_trouble_is_read_from_what_cloudflared_prints():
 
 def test_the_tunnel_opens_and_the_link_is_given_out(tmp_path, fake):
     command, args = fake
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     told = []
     r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
     r.watch(told.append)
@@ -622,7 +607,6 @@ def test_the_tunnel_opens_and_the_link_is_given_out(tmp_path, fake):
         state = wait_for(lambda: (s := r.state()).link and s)
         address, key = remote.parse_link(state.link)
         assert address == ADDRESS and len(key) == remote.KEY_BYTES
-        assert link.remote == state.link  # for a phone on Bluetooth
         ran = args.read_text(encoding="utf-8").split()
         assert ran[:3] == ["tunnel", "--no-autoupdate", "--grace-period"]
         assert ran[ran.index("--url") + 1] == f"http://127.0.0.1:{r.server.port}"
@@ -633,13 +617,12 @@ def test_the_tunnel_opens_and_the_link_is_given_out(tmp_path, fake):
         r.renew()
         assert client.next("bye")["reason"] == "closed"
         assert r.state().link != old and r.state().link.startswith(ADDRESS + "/#k=")
-        assert link.remote == r.state().link
         process = r.tunnel.process
     finally:
         r.stop()
         link.close()
     assert process.poll() is not None  # cloudflared ends with the link
-    assert r.state() == remote.State(False) and link.remote is None
+    assert r.state() == remote.State(False)
     assert told[-1] == remote.State(False) and any(s.link for s in told)
 
 
@@ -647,7 +630,7 @@ def test_a_tunnel_that_cloudflare_refuses_is_tried_again_and_says_why(tmp_path, 
     command, args = fake
     monkeypatch.setenv("FAKE_MODE", "refused")
     monkeypatch.setattr(remote, "RETRY_SECS", (0.3, 0.3))
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
     try:
         r.start()
@@ -669,7 +652,7 @@ def test_the_link_is_handed_out_once_its_address_answers(tmp_path, fake, monkeyp
 
     monkeypatch.setattr(remote, "answers", answers)
     monkeypatch.setattr(remote, "REACH_EVERY", 0.05)
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     told = []
     r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
     r.watch(told.append)
@@ -688,7 +671,7 @@ def test_a_link_that_doesnt_answer_from_here_is_handed_out_anyway_saying_so(tmp_
     monkeypatch.setattr(remote, "answers", lambda address: "[Errno 11001] getaddrinfo failed")
     monkeypatch.setattr(remote, "REACH_SECS", 0.3)
     monkeypatch.setattr(remote, "REACH_EVERY", 0.05)
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
     s = Slash(None, lambda e: None, lambda w: None, remote=r)
     try:
@@ -750,7 +733,7 @@ def test_on_windows_cloudflared_ends_with_tomo_even_when_tomo_is_killed():
 def test_link_opens_shows_and_closes_the_internet_link(tmp_path, fake, monkeypatch):
     command, _ = fake
     monkeypatch.setenv("FAKE_DELAY", "0.5")  # so the link comes after the answer
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     r = remote.Remote(link, tmp_path, tmp_path / "bin", program=lambda: command)
     shown = []
     s = Slash(None, shown.append, lambda w: None, remote=r, pictures=tmp_path / "remote")

@@ -63,6 +63,8 @@ class ProtocolTest {
         assertNull(Protocol.parse("not json"))
         assertNull(Protocol.parse("[1, 2]"))
         assertNull(Protocol.parse("""{"type":"something new"}"""))
+        // What an older Tomo sent over Bluetooth: the internet link, which the app is given by hand now.
+        assertNull(Protocol.parse("""{"type":"remote","link":null}"""))
         assertNull(Protocol.parse("""{"type":"look","image":"not base64!"}"""))
     }
 
@@ -91,13 +93,6 @@ class ProtocolTest {
         assertFalse(Protocol.isDeviceId(null))
         assertFalse(Protocol.isDeviceId("too short"))
         assertFalse(Protocol.isDeviceId(ids[0].dropLast(1) + "+"))
-    }
-
-    @Test
-    fun theInternetLinkComesOverBluetooth() {
-        val link = "https://tube-brave-first-mai.trycloudflare.com/#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-        assertEquals(Incoming.Remote(link), Protocol.parse("""{"type":"remote","link":"$link"}"""))
-        assertEquals(Incoming.Remote(null), Protocol.parse("""{"type":"remote","link":null}"""))
     }
 
     @Test

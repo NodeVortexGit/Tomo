@@ -41,7 +41,7 @@ def browser():
 @pytest.fixture
 def served(tmp_path, monkeypatch):
     monkeypatch.setattr(attachments, "pasted_dir", lambda: tmp_path / "pasted")
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     server = remote.Server(link, KEY, let_in(Devices()))
     yield link, server
     server.close()
@@ -51,7 +51,7 @@ def served(tmp_path, monkeypatch):
 @pytest.fixture
 def asking(tmp_path):
     """No one lets devices in but the test: (link, server, devices)."""
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     devices = Devices(tmp_path / "devices.json")
     server = remote.Server(link, KEY, devices)
     yield link, server, devices

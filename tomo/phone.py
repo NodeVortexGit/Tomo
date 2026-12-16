@@ -1,6 +1,5 @@
-"""Tomo on the phone: the link to Tomo's Android app (android/) — over
-Bluetooth from across the room, and through the internet link (remote.py)
-from anywhere, for the app and for a browser.
+"""Tomo on the phone: the link to Tomo's Android app (android/) and to a
+browser, from anywhere, through the internet link (remote.py).
 
 The phone shows the chat as the computer does — every line with its
 pictures, and the reply as it's being written — and a small Tomo walking
@@ -11,13 +10,10 @@ Tomo as if typed in the chat; a tap on the phone sends her walking there;
 the phone can also start a new chat, and hide her at the side or bring her
 out.
 
-Over Bluetooth Classic (RFCOMM), as a service with Tomo's UUID, for phones
-paired with this computer only (the link has to be authenticated and
-encrypted): on Windows with Python's own Bluetooth sockets, the service made
-known to phones with WSASetService; on Linux through BlueZ, as a profile
-over D-Bus (jeepney). The internet link hands its connections over with
-:meth:`Link.attach`, once they've shown they have its key. One phone (or
-browser) at a time: a new one takes over, and the one before is told so.
+The internet link hands its connections over with :meth:`Link.attach`,
+once they've shown they have its key and the device has been let in
+(devices.py). One phone (or browser) at a time: a new one takes over, and
+the one before is told so.
 
 The protocol is a line of JSON at a time, both ways (UTF-8, ``\\n`` after
 each). The computer sends:
@@ -34,15 +30,14 @@ each). The computer sends:
 * ``look`` {image} — her picture: WebP, base64, LOOK_PX square;
 * ``picture`` {id, image} — a picture in the chat that the phone asked for:
   JPEG, base64 (null: it's gone);
-* ``remote`` {link} — the internet link as it is now (null: closed), to
-  a phone on Bluetooth only, so it can carry on from anywhere;
 * ``pong``; ``bye`` {reason} — the link ends: ``elsewhere`` (another phone
   or browser took over: don't take it back unasked), ``closed`` (the
-  internet link was closed or made anew), or none (Tomo is closing);
-* over the internet link only, before ``hello`` (remote.py, devices.py):
-  ``waiting`` — the device is new here, and Tomo is asking whoever is at the
-  computer to let it in; ``bye`` {reason: ``denied``} — it's turned away
-  (don't ask again unasked), or ``unanswered`` — no one answered in time.
+  internet link was closed or made anew), ``denied`` (it's no longer let
+  in), or none (Tomo is closing);
+* before ``hello`` (remote.py, devices.py): ``waiting`` — the device is new
+  here, and Tomo is asking whoever is at the computer to let it in; ``bye``
+  {reason: ``denied``} — it's turned away (don't ask again unasked), or
+  ``unanswered`` — no one answered in time.
 
 The phone sends ``hello`` {device — its name, device_id — its own ID (base64url,
 made once on the device: devices.py), kind — "app" or "browser", version};
@@ -69,10 +64,8 @@ import math
 import platform as host
 import queue
 import socket
-import sys
 import threading
 import time
-import uuid
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,8 +75,6 @@ from .events import ChatLine, Role
 
 log = logging.getLogger(__name__)
 
-# Tomo's service: the app looks for this UUID on the computer it's paired with.
-SERVICE_UUID = uuid.UUID("5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93")
 VERSION = 1
 KEPT_LINES = 200  # of the chat showing, for a phone that connects
 TEXT_LIMIT = 8000  # characters of a message from the phone
@@ -97,14 +88,7 @@ LOOK_SCALE = 2  # …drawn this many times larger and scaled down (smooth edges)
 LOOK_FPS = 10.0  # at most this many a second (fewer when the link is slower)
 LOOK_QUALITY = 75  # WebP
 WHERE_HZ = 10.0  # where she is: at most this often, and only when it changes
-RETRY_SECS = 60.0  # no Bluetooth (or it went away): look again this much later
-BLUEZ_CHANNEL = 22  # the profile's RFCOMM channel, on Linux
 BYE_SECS = 0.5  # time for a last message to go out, before the link is closed
-BLUETOOTH, INTERNET = "bluetooth", "internet"  # how a phone came
-
-
-class Unavailable(Exception):
-    """No Bluetooth to listen with: no radio, no driver, no BlueZ."""
 
 
 def picture_id(path: str) -> str:
@@ -218,10 +202,9 @@ def save_pictures(pictures) -> tuple[Path, ...]:
 class Phone:
     """A phone that's connected, and what's on its way to it."""
 
-    sock: socket.socket
+    sock: socket.socket  # or anything that reads and writes like one (remote.Channel)
     address: str
-    via: str = BLUETOOTH  # or INTERNET
-    device: str = ""  # over the internet link: the device's key (devices.Device.key)
+    device: str = ""  # the device's key (devices.Device.key)
     name: str = ""
     lock: threading.Condition = field(default_factory=threading.Condition)
     outgoing: deque = field(default_factory=deque)  # (type, encoded line), in order
@@ -253,14 +236,11 @@ class Phone:
 
 
 class Link:
-    """Tomo's side: listens for the phone and keeps what it's to be shown.
-    ``name`` is Tomo's, as the phone shows it; ``listen`` makes the listener
-    (Bluetooth: :func:`bluetooth`; the tests give one over TCP; None: none —
-    the internet link alone, which hands its phones over with :meth:`attach`)."""
+    """Tomo's side: the phone the internet link handed over (:meth:`attach`),
+    and what it's to be shown. ``name`` is Tomo's, as the phone shows it."""
 
-    def __init__(self, name: str = "Tomo", listen=BLUETOOTH) -> None:
+    def __init__(self, name: str = "Tomo") -> None:
         self.name = name
-        self.listen = bluetooth if listen == BLUETOOTH else listen
         self.lock = threading.Lock()
         # What a phone that connects is shown.
         self.lines: deque[dict] = deque(maxlen=KEPT_LINES)
@@ -269,19 +249,9 @@ class Link:
         self.hidden = False
         self.pictures: OrderedDict[str, str] = OrderedDict()  # id → file
         self.phone: Phone | None = None
-        self.listener = None
-        self.closing = threading.Event()
         self.requests: queue.SimpleQueue = queue.SimpleQueue()
         self.last_look = 0.0
         self.last_where = 0.0
-        self.thread: threading.Thread | None = None
-        self.remote: str | None = None  # the internet link, for a phone on Bluetooth
-
-    def start(self) -> Link:
-        if self.listen is not None:
-            self.thread = threading.Thread(target=self._accepting, name="tomo-phone", daemon=True)
-            self.thread.start()
-        return self
 
     @property
     def connected(self) -> bool:
@@ -360,21 +330,13 @@ class Link:
             phone.where = where
             phone.lock.notify()
 
-    def set_remote(self, link: str | None) -> None:
-        """The internet link has changed (None: it's closed): kept for a
-        phone on Bluetooth, and passed on to the one connected now."""
-        with self.lock:
-            self.remote = link
-            if self.phone is not None and self.phone.via == BLUETOOTH:
-                self.phone.send({"type": "remote", "link": link})
-
-    def drop(self, via: str, reason: str = "closed", device: str | None = None) -> None:
-        """Let go of the phone in use if it came this way (the internet link
-        is closing, or its key has changed) — and, given ``device``, only if
-        it's that device (it's no longer let in)."""
+    def drop(self, reason: str = "closed", device: str | None = None) -> None:
+        """Let go of the phone in use (the internet link is closing, or its
+        key has changed) — given ``device``, only if it's that device (it's
+        no longer let in)."""
         with self.lock:
             phone = self.phone
-            if phone is None or phone.via != via or (device is not None and phone.device != device):
+            if phone is None or (device is not None and phone.device != device):
                 phone = None
             else:
                 self.phone = None
@@ -384,15 +346,11 @@ class Link:
             self.requests.put({"type": "disconnected", "name": phone.name or phone.address})
 
     def close(self) -> None:
-        """Tomo is closing: tell the phone, and stop listening."""
-        self.closing.set()
+        """Tomo is closing: tell the phone."""
         with self.lock:
             phone, self.phone = self.phone, None
         if phone is not None:
             say_bye(phone, None)
-        listener = self.listener
-        if listener is not None:
-            listener.close()
 
     # ---- the link's own threads ------------------------------------------------------------------
 
@@ -421,45 +379,15 @@ class Link:
             self.pictures.popitem(last=False)
         return {"role": line.role.value, "text": line.text, "at": line.at_ms, "pictures": ids}
 
-    def _accepting(self) -> None:
-        told = ""
-        while not self.closing.is_set():
-            try:
-                listener = self.listen(self.name)
-            except Unavailable as e:
-                if str(e) != told:
-                    log.info("no phone link for now: %s", e)
-                    told = str(e)
-                self.closing.wait(RETRY_SECS)
-                continue
-            self.listener = listener
-            if self.closing.is_set():  # closed while it was being made
-                listener.close()
-                return
-            log.info("waiting for a phone")
-            try:
-                while not self.closing.is_set():
-                    self.attach(*listener.accept())
-            except OSError as e:
-                if not self.closing.is_set():
-                    log.info("the phone link stopped listening: %s", e)
-                    self.closing.wait(5.0)
-            finally:
-                self.listener = None
-                listener.close()
-
-    def attach(self, sock, address: str, via: str = BLUETOOTH, device: str = "") -> None:
+    def attach(self, sock, address: str, device: str = "") -> None:
         """A phone connected (``sock``: a socket, or anything that reads and
-        writes like one; ``device``: which, over the internet link): it takes
-        over from the last one, which is told so, and is shown the chat as it
-        is."""
-        phone = Phone(sock, address, via, device)
+        writes like one; ``device``: which one): it takes over from the last
+        one, which is told so, and is shown the chat as it is."""
+        phone = Phone(sock, address, device)
         with self.lock:
             old, self.phone = self.phone, phone
             phone.send({"type": "hello", "app": "tomo", "version": VERSION, "name": self.name,
                         "computer": host.node()})
-            if via == BLUETOOTH:
-                phone.send({"type": "remote", "link": self.remote})
             phone.send({"type": "transcript", "lines": list(self.lines)})
             if self.draft:
                 phone.send({"type": "draft", "text": self.draft})
@@ -469,7 +397,7 @@ class Link:
             log.info("a phone took over from %s", old.name or old.address)
             say_bye(old, "elsewhere")
         self.last_look = self.last_where = 0.0
-        log.info("a phone connected (%s): %s", via, address)
+        log.info("a phone connected: %s", address)
         threading.Thread(target=self._reading, args=(phone,), name="tomo-phone-in", daemon=True).start()
         threading.Thread(target=self._writing, args=(phone,), name="tomo-phone-out", daemon=True).start()
 
@@ -570,207 +498,3 @@ def say_bye(phone: Phone, reason: str | None) -> None:
     while phone.outgoing and time.monotonic() < deadline:
         time.sleep(0.02)
     phone.close()
-
-
-# ---- listening ---------------------------------------------------------------------------------
-
-
-def bluetooth(name: str):
-    """This computer's Bluetooth listener, or :class:`Unavailable`."""
-    if sys.platform == "win32":
-        return WindowsListener(name)
-    if sys.platform.startswith("linux"):
-        return BluezListener(name)
-    raise Unavailable(f"no phone link on {sys.platform} yet")
-
-
-class TcpListener:
-    """The link over TCP, on this computer only: for the tests."""
-
-    def __init__(self, address: str = "127.0.0.1", port: int = 0) -> None:
-        self.sock = socket.create_server((address, port))
-        self.address = self.sock.getsockname()
-
-    def accept(self) -> tuple[socket.socket, str]:
-        sock, address = self.sock.accept()
-        return sock, f"{address[0]}:{address[1]}"
-
-    def close(self) -> None:
-        self.sock.close()
-
-
-# Windows: Winsock's Bluetooth (ws2bth.h, winsock2.h).
-SOL_RFCOMM = 0x03
-SO_BTH_AUTHENTICATE = 0x80000001 - 2**32  # as the C int that Python passes it as
-SO_BTH_ENCRYPT = 0x00000002
-BT_PORT_ANY = 0xFFFFFFFF
-BTHPROTO_RFCOMM = 0x0003
-NS_BTH = 16
-RNRSERVICE_REGISTER, RNRSERVICE_DELETE = 0, 2
-
-
-class WindowsListener:
-    """Listens with Python's own Bluetooth sockets, on any free channel, and
-    has Windows publish the service (SDP) so phones find it by its UUID."""
-
-    def __init__(self, name: str) -> None:
-        if not hasattr(socket, "AF_BLUETOOTH"):
-            raise Unavailable("this Python has no Bluetooth sockets")
-        try:
-            sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-        except OSError as e:
-            raise Unavailable(f"no Bluetooth on this computer ({e.strerror or e})") from e
-        try:
-            # Phones paired with this computer only: authenticated and encrypted.
-            sock.setsockopt(SOL_RFCOMM, SO_BTH_AUTHENTICATE, 1)
-            sock.setsockopt(SOL_RFCOMM, SO_BTH_ENCRYPT, 1)
-            sock.bind((getattr(socket, "BDADDR_ANY", "00:00:00:00:00:00"), BT_PORT_ANY))
-            sock.listen(1)
-            address, channel = sock.getsockname()
-            self.service = WindowsService(name, address, channel)
-        except OSError as e:
-            sock.close()
-            raise Unavailable(f"Bluetooth isn't ready — is it on? ({e.strerror or e})") from e
-        self.sock = sock
-        log.info("phone link: Bluetooth, channel %s", channel)
-
-    def accept(self) -> tuple[socket.socket, str]:
-        sock, address = self.sock.accept()
-        return sock, address[0] if isinstance(address, tuple) else str(address)
-
-    def close(self) -> None:
-        self.service.remove()
-        self.sock.close()
-
-
-def windows_structs():
-    """Winsock's structures for publishing a Bluetooth service, by ctypes
-    (as laid out on 64-bit Windows; SOCKADDR_BTH is packed)."""
-    import ctypes
-
-    dword, word, ushort, ulong = ctypes.c_uint32, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32
-
-    class Guid(ctypes.Structure):
-        _fields_ = [("Data1", dword), ("Data2", word), ("Data3", word), ("Data4", ctypes.c_ubyte * 8)]
-
-    class SockaddrBth(ctypes.Structure):
-        _pack_ = 1
-        _fields_ = [("addressFamily", ushort), ("btAddr", ctypes.c_ulonglong), ("serviceClassId", Guid),
-                    ("port", ulong)]
-
-    class SocketAddress(ctypes.Structure):
-        _fields_ = [("lpSockaddr", ctypes.c_void_p), ("iSockaddrLength", ctypes.c_int)]
-
-    class CsaddrInfo(ctypes.Structure):
-        _fields_ = [("LocalAddr", SocketAddress), ("RemoteAddr", SocketAddress), ("iSocketType", ctypes.c_int),
-                    ("iProtocol", ctypes.c_int)]
-
-    class WsaQuerySet(ctypes.Structure):
-        _fields_ = [("dwSize", dword), ("lpszServiceInstanceName", ctypes.c_wchar_p),
-                    ("lpServiceClassId", ctypes.POINTER(Guid)), ("lpVersion", ctypes.c_void_p),
-                    ("lpszComment", ctypes.c_wchar_p), ("dwNameSpace", dword), ("lpNSProviderId", ctypes.c_void_p),
-                    ("lpszContext", ctypes.c_wchar_p), ("dwNumberOfProtocols", dword),
-                    ("lpafpProtocols", ctypes.c_void_p), ("lpszQueryString", ctypes.c_wchar_p),
-                    ("dwNumberOfCsAddrs", dword), ("lpcsaBuffer", ctypes.POINTER(CsaddrInfo)),
-                    ("dwOutputFlags", dword), ("lpBlob", ctypes.c_void_p)]
-
-    return Guid, SockaddrBth, CsaddrInfo, WsaQuerySet
-
-
-class WindowsService:
-    """Tomo's service record, published while Tomo listens (WSASetService)."""
-
-    def __init__(self, name: str, address: str, channel: int) -> None:
-        import ctypes
-
-        guid, sockaddr_bth, csaddr_info, wsa_query_set = windows_structs()
-        self.ws2 = ctypes.WinDLL("ws2_32")
-        self.ws2.WSASetServiceW.argtypes = [ctypes.POINTER(wsa_query_set), ctypes.c_int, ctypes.c_ulong]
-        self.ws2.WSASetServiceW.restype = ctypes.c_int
-        self.ws2.WSAGetLastError.restype = ctypes.c_int
-        u = SERVICE_UUID
-        # All kept: the record points into them.
-        self.guid = guid(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
-        self.local = sockaddr_bth(socket.AF_BLUETOOTH, int(address.replace(":", ""), 16), guid(), channel)
-        self.csaddr = csaddr_info()
-        self.csaddr.LocalAddr.lpSockaddr = ctypes.addressof(self.local)
-        self.csaddr.LocalAddr.iSockaddrLength = ctypes.sizeof(self.local)
-        self.csaddr.iSocketType = socket.SOCK_STREAM
-        self.csaddr.iProtocol = BTHPROTO_RFCOMM
-        self.query = wsa_query_set()
-        self.query.dwSize = ctypes.sizeof(wsa_query_set)
-        self.query.lpszServiceInstanceName = name
-        self.query.lpServiceClassId = ctypes.pointer(self.guid)
-        self.query.lpszComment = f"{name}, on the phone"
-        self.query.dwNameSpace = NS_BTH
-        self.query.dwNumberOfCsAddrs = 1
-        self.query.lpcsaBuffer = ctypes.pointer(self.csaddr)
-        if self.ws2.WSASetServiceW(ctypes.byref(self.query), RNRSERVICE_REGISTER, 0) != 0:
-            raise OSError(self.ws2.WSAGetLastError(), "Windows wouldn't publish the service (WSASetService)")
-        self.published = True
-
-    def remove(self) -> None:
-        import ctypes
-
-        if self.published:
-            self.published = False
-            self.ws2.WSASetServiceW(ctypes.byref(self.query), RNRSERVICE_DELETE, 0)
-
-
-class BluezListener:
-    """Linux: BlueZ listens for Tomo's profile and hands over each
-    connection (Profile1.NewConnection) — from paired phones only."""
-
-    PATH = "/org/tomo/phone"
-
-    def __init__(self, name: str) -> None:
-        try:
-            from jeepney import DBusAddress, MessageType, new_method_call
-            from jeepney.io.blocking import open_dbus_connection
-        except ImportError as e:
-            raise Unavailable("the phone link needs jeepney on Linux (pip install jeepney)") from e
-        try:
-            self.conn = open_dbus_connection(bus="SYSTEM", enable_fds=True)
-        except Exception as e:  # no system bus (a container, say)
-            raise Unavailable(f"no D-Bus system bus ({e})") from e
-        manager = DBusAddress("/org/bluez", bus_name="org.bluez", interface="org.bluez.ProfileManager1")
-        options = {"Name": ("s", name), "Role": ("s", "server"), "Channel": ("q", BLUEZ_CHANNEL),
-                   "RequireAuthentication": ("b", True), "RequireAuthorization": ("b", False),
-                   "AutoConnect": ("b", False)}
-        self.unregister = new_method_call(manager, "UnregisterProfile", "o", (self.PATH,))
-        try:
-            reply = self.conn.send_and_get_reply(
-                new_method_call(manager, "RegisterProfile", "osa{sv}", (self.PATH, str(SERVICE_UUID), options)),
-                timeout=10)
-        except Exception as e:  # no BlueZ, or it's stuck
-            self.conn.close()
-            raise Unavailable(f"BlueZ isn't answering ({e})") from e
-        if reply.header.message_type == MessageType.error:
-            self.conn.close()
-            raise Unavailable(f"BlueZ wouldn't take Tomo's profile: {reply.body}")
-
-    def accept(self) -> tuple[socket.socket, str]:
-        from jeepney import HeaderFields, MessageType, new_error, new_method_return
-
-        while True:
-            message = self.conn.receive()
-            fields = message.header.fields
-            if message.header.message_type != MessageType.method_call or fields.get(HeaderFields.path) != self.PATH:
-                continue
-            member = fields.get(HeaderFields.member)
-            if member == "NewConnection":
-                device, fd, _properties = message.body
-                sock = socket.socket(fileno=fd.to_raw_fd())
-                self.conn.send(new_method_return(message))
-                return sock, device.rsplit("/dev_", 1)[-1].replace("_", ":")
-            if member in ("Release", "RequestDisconnection"):
-                self.conn.send(new_method_return(message))
-            else:
-                self.conn.send(new_error(message, "org.bluez.Error.NotSupported"))
-
-    def close(self) -> None:
-        try:
-            self.conn.send(self.unregister)
-        except Exception:  # noqa: BLE001, S110 - closing anyway
-            pass
-        self.conn.close()

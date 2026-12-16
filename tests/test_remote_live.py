@@ -40,7 +40,7 @@ WAIT = 30.0  # for a message, there and back through Cloudflare
 @pytest.fixture(scope="module")
 def tunnel(tmp_path_factory):
     folder = tmp_path_factory.mktemp("live")
-    link = phone.Link("Tomo", listen=None).start()
+    link = phone.Link("Tomo")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(remote.shutil, "which", lambda name: None)  # Tomo's own copy, as on most computers
         r = remote.Remote(link, folder, folder / "bin")

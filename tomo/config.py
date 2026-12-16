@@ -98,11 +98,10 @@ class Config:
     # (archive.py), and the model that embeds them ("": none).
     archive: bool = True
     archive_model: str = DEFAULT_ARCHIVE_MODEL
-    # The link to Tomo's phone app over Bluetooth (phone.py)…
-    phone: bool = True
-    # …and over the internet, through a Cloudflare quick tunnel (remote.py):
-    # open from the start (else /link on opens it); Cloudflare's program, if
-    # it isn't on the PATH (None: Tomo downloads its own into tools_dir).
+    # The link to Tomo's phone app and to browsers, over the internet through a
+    # Cloudflare quick tunnel (remote.py, phone.py): open from the start (else
+    # /link on opens it); Cloudflare's program, if it isn't on the PATH (None:
+    # Tomo downloads its own into tools_dir).
     remote: bool = False
     cloudflared: Path | None = None
     tools_dir: Path = Path()  # programs Tomo fetches itself: the install's tools\, else data_dir/bin
@@ -177,7 +176,6 @@ class Config:
             embeddings=(env_str("TOMO_EMBEDDINGS") or "ngram").lower(),
             archive=env_bool("TOMO_ARCHIVE", True),
             archive_model=env_str("TOMO_ARCHIVE_MODEL") or DEFAULT_ARCHIVE_MODEL,
-            phone=env_bool("TOMO_PHONE", True),
             remote=env_bool("TOMO_REMOTE", False),
             cloudflared=env_path("TOMO_CLOUDFLARED"),
             tools_dir=project_root / "tools" if (project_root / "tools").is_dir() else data_dir / "bin",
@@ -200,7 +198,6 @@ class Config:
             bggpt=False,
             wake_word=False,
             archive=False,
-            phone=False,
             tools_dir=data_dir / "bin",
         )
 

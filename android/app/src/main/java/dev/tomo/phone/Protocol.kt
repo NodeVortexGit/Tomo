@@ -5,16 +5,13 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
-import java.util.UUID
 
 /**
  * Tomo's protocol, as tomo/phone.py on the computer has it: a line of JSON
- * at a time, both ways — over Bluetooth (RFCOMM, the service with
- * [SERVICE_UUID]), or the internet link ([InternetConnection]).
+ * at a time, both ways, through Tomo's internet link ([InternetConnection]).
  */
 object Protocol {
     const val VERSION = 1
-    val SERVICE_UUID: UUID = UUID.fromString("5d8a2a51-7f0e-4c27-9b1e-2a6f1d7c4e93")
     private val DEVICE_ID = Regex("[A-Za-z0-9_-]{43}")
 
     /**
@@ -80,7 +77,6 @@ object Protocol {
             )
             "look" -> bytes(o, "image")?.let { Incoming.Look(it) }
             "picture" -> Incoming.Picture(o.optString("id"), bytes(o, "image"))
-            "remote" -> Incoming.Remote(if (o.isNull("link")) null else o.optString("link").ifBlank { null })
             "pong" -> Incoming.Pong
             "waiting" -> Incoming.Waiting
             "bye" -> Incoming.Bye(o.optString("reason").ifBlank { null })
@@ -138,8 +134,6 @@ sealed interface Incoming {
     /** A picture in the chat (JPEG; null: it's gone). */
     class Picture(val id: String, val image: ByteArray?) : Incoming
 
-    /** Tomo's internet link, to reach it away from the computer (null: it's closed) — over Bluetooth only. */
-    data class Remote(val link: String?) : Incoming
     data object Pong : Incoming
 
     /** Over the internet link, before [Hello]: Tomo is asking whoever is at the computer to let this phone in. */

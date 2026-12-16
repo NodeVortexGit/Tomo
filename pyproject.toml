@@ -12,7 +12,6 @@ dependencies = [
     "chromadb>=1.0",         # long-term memory
     "numpy>=1.26",
     "pillow>=10",            # textures, screenshots
-    "jeepney>=0.8; sys_platform == 'linux'",  # the phone app's link on Linux: Bluetooth through BlueZ (phone.py)
     # The internet link (remote.py): its web server, its encryption, the QR code of the link
     "websockets>=15",        # 15: pings to keep a quiet link open, in its threaded server
     "cryptography>=42",

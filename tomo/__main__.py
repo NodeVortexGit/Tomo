@@ -94,12 +94,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     log.info("%s", cfg.redacted())
     from .brain import Brain
-    from .phone import Link, bluetooth
+    from .phone import Link
     from .remote import Remote
 
-    # The phone app's link: over Bluetooth (unless TOMO_PHONE=false), and
-    # over the internet once that's opened (/link on, or TOMO_REMOTE=true).
-    phone = Link(cfg.persona_name, listen=bluetooth if cfg.phone else None).start()
+    # The link to the phone app and to browsers, through the internet once
+    # that's opened (/link on, or TOMO_REMOTE=true).
+    phone = Link(cfg.persona_name)
     remote = Remote(phone, cfg.data_dir, cfg.tools_dir, cfg.cloudflared)
     brain = Brain.start(cfg, remote)
     if cfg.remote:

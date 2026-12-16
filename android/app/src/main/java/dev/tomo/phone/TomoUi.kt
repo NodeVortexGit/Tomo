@@ -17,12 +17,6 @@ interface TomoUi {
     val pictures: Map<String, Picture>
     val connected: Boolean get() = status == Status.Connected
 
-    /** How it's connected, or being tried now (null: neither). */
-    val via: Via?
-
-    /** The ways tried in turn while it isn't connected. */
-    val trying: List<Via>
-
     /** The internet link's address, without https:// (null: the app has none). */
     val linkHost: String?
 
@@ -31,11 +25,6 @@ interface TomoUi {
 
     /** What's in the way of the internet link, while it isn't reached. */
     val problem: String?
-
-    fun refresh()
-    fun computers(): List<Computer>
-    fun choose(computer: Computer)
-    fun chooseAnother()
 
     /** Tomo's internet link, scanned or pasted: false if the text holds none. */
     fun useLink(text: String): Boolean

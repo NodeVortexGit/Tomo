@@ -35,7 +35,7 @@ class InternetConnection private constructor(
     private val events: Channel<Event>,
     private val sealer: Sealer,
     private val opener: Opener,
-) : Connection(Via.INTERNET) {
+) : Connection() {
 
     private sealed interface Event {
         data object Opened : Event
