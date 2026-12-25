@@ -221,10 +221,29 @@ jobs:
           cat "$RUNNER_TEMP/echo-tomo.log"
           exit 1
 
+      - name: The app's own signing key, from the repo's secrets
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }} # tomo.p12, in base64
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then # a fork's pull request gets no secrets
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::No ANDROID_KEYSTORE secret: a release signed with another key wouldn't install over the last one"
+              exit 1
+            fi
+            echo "::notice::No ANDROID_KEYSTORE secret: this APK is signed with a throwaway debug key"
+            exit 0
+          fi
+          # only the key's own long line, if the terminal's prompt was copied along with it
+          grep -oE '[A-Za-z0-9+/=]{500,}' <<< "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/tomo.p12"
+          keytool -list -alias tomo -keystore "$RUNNER_TEMP/tomo.p12" -storepass:env ANDROID_KEYSTORE_PASSWORD
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/tomo.p12" >> "$GITHUB_ENV"
+
       - name: The app's tests, and the APK
         working-directory: android
         env:
           TOMO_ECHO: ws://127.0.0.1:8765/link
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           ./gradlew --console=plain testDebugUnitTest assembleRelease
           # the stand-in Tomo's tests ran, and weren't skipped

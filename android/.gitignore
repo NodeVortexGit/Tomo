@@ -6,3 +6,7 @@ local.properties
 *.iml
 captures/
 .kotlin/
+# The app's signing key never goes into the repo
+*.p12
+*.jks
+*.keystore

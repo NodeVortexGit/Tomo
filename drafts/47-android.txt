@@ -17,7 +17,9 @@
 (play-services-code-scanner 16.1 — QR кодът, без разрешение за камерата);
 compileSdk и targetSdk 35, minSdk 28 (Android 9 —
 заради ImageDecoder); JVM 17. Версията за издаване е смалена с R8 и
-подписана с ключа за разработка. Хранилищата (settings.gradle.kts): Google,
+подписана с постоянния ключ на приложението (ANDROID_KEYSTORE_FILE и
+ANDROID_KEYSTORE_PASSWORD; в GitHub идват от тайните на хранилището), а без
+него — с ключа за разработка. Хранилищата (settings.gradle.kts): Google,
 копието на Maven Central в Google и самият Maven Central — копието е
 първо, защото Central връща „429 Too Many Requests“ на споделените машини
 на GitHub.
@@ -152,10 +154,9 @@ app/src/test/java/dev/tomo/phone/ (25 теста):
 6. ЗА ЕКИПА
 - Сглобяване: cd android && ./gradlew assembleRelease (нужни са JDK 17 и
   Android SDK 35; пътят до SDK — в local.properties или в ANDROID_HOME).
-- Ключът за разработка е различен на всеки компютър: APK от друг компютър
-  не се инсталира върху вече инсталирания — първо махнете стария. За
-  истински издания трябва постоянен ключ (keystore), пазен като тайна в
-  GitHub, а не в git.
+- Изданията са с постоянния ключ (keystore), пазен като тайна в GitHub, а не
+  в git. APK, сглобен на друг компютър, е с неговия ключ за разработка и не
+  се инсталира върху изданието — първо махнете старото.
 - Ново съобщение в протокола: Protocol.kt + phone.py + remote.html +
   тестовете от всички страни. Промяна в криптирането: Seal.kt +
   InternetConnection.kt + remote.py + remote.html (виж 48-tomo.remote).

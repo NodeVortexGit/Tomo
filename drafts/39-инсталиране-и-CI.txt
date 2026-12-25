@@ -142,7 +142,10 @@
               EchoTomoTest не е прескочен — и четирите му теста, и
               отказът) и подписания APK (./gradlew
               testDebugUnitTest assembleRelease); качва Tomo-phone.apk като
-              артефакт и при етикет v* го прикача към изданието.
+              артефакт и при етикет v* го прикача към изданието. Ключът за
+              подписване е в тайните на хранилището (ANDROID_KEYSTORE и
+              ANDROID_KEYSTORE_PASSWORD). Без него APK файлът е с ключа за
+              разработка, а при етикет v* сглобяването спира с грешка.
   android-tunnel — на ubuntu-24.04: echo_tomo.py --tunnel отваря тунел на
               Cloudflare с кода на Tomo, а EchoTomoTest минава през него
               (wss://…trycloudflare.com/link) — заместникът дава адреса
