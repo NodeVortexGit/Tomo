@@ -11,4 +11,4 @@ The package is split the way the program is:
   the message queues in :mod:`tomo.events`.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

@@ -3,7 +3,7 @@
 ; Built by .github/workflows/build.yml, with uv.exe downloaded next to this
 ; file (uv\uv.exe):
 ;
-;   ISCC.exe /DAppVersion=0.2.0 packaging\windows\tomo.iss
+;   ISCC.exe /DAppVersion=0.2.1 packaging\windows\tomo.iss
 ;
 ; It installs for the current user only (no admin needed) into
 ; %LOCALAPPDATA%\Programs\Tomo: Tomo's Python code, the helper scripts and the
@@ -16,7 +16,7 @@
 ; Everything runs on the computer.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 
 [Setup]
