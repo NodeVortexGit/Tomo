@@ -1082,7 +1082,7 @@ tomo/
 │       ├── MainActivity.kt   #  екранът на приложението
 │       └── ui/               #  интерфейсът: сцената с Tomo, чатът, връзката
 ├── .github/workflows/        # CI: тестове, истински тунел на Cloudflare, скриптовете на инсталатора, инсталатор, приложението за телефона
-├── docs/                     # документацията: MVP.md, TESTING.md, BUGS.md, archive.md, screenshots/
+├── docs/                     # документацията: MVP.md, TESTING.md, BUGS.md, archive.md, graph/, screenshots/
 ├── drafts/                   # чернови: описанията на модулите за екипа
 ├── install.sh                # инсталаторът за Linux
 ├── install.ps1               # инсталирането с един ред в PowerShell (Windows)
