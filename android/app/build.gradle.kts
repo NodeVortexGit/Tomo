@@ -16,13 +16,26 @@ android {
         versionName = "0.2.0"
     }
 
+    signingConfigs {
+        // The app's own key, so a new version installs over the old one: a keystore kept out
+        // of the repo (on GitHub it comes from the repo's secrets, see build.yml).
+        System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotEmpty() }?.let { path ->
+            create("tomo") {
+                storeFile = file(path)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "tomo"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key, so the APK installs as it is, without a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the app's own key, the debug key: the APK still installs, but not over a release.
+            signingConfig = signingConfigs.findByName("tomo") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

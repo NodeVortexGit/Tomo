@@ -148,7 +148,7 @@ TOMO_ECHO=ws://127.0.0.1:8765/link ./gradlew testDebugUnitTest        # в andro
 | The internet link through a real Cloudflare tunnel | Linux и Windows | `test_remote.py`, страницата в Chromium (`test_remote_page.py`) и `test_remote_live.py` през истински тунел: Tomo сам изтегля `cloudflared`, получава адрес и го дава чак когато отговаря; телефон и браузър чакат да ги пуснат и говорят с Tomo през Cloudflare; новата връзка спира старата; `cloudflared` спира с Tomo. Снимките на страницата остават като артефакт |
 | The installer's scripts work | Windows | скриптовете на инсталатора се четат от Windows PowerShell 5.1; `get-model.ps1` инсталира Ollama, настройва го и го пуска (без големите модели); моделът на архива (EmbeddingGemma 2) прави вектори на ред и на снимка; редът от README-то (`irm …/install.ps1 \| iex`, от същия commit) подрежда Tomo като инсталатора, прави Python средата, всички пакети се зареждат (и връзката отвсякъде със страницата си), преките пътища и записът в *Settings › Apps* са там, а `uninstall.ps1` маха всичко освен `.env` |
 | Windows installer | Windows, след Tests и предишната | сглобява `Tomo-Setup-<версия>.exe` с Inno Setup (артефакт `Tomo-Setup-windows`) |
-| Phone app (Android) | Linux | тестовете на приложението — `EchoTomoTest` срещу заместника на Tomo (`tests/echo_tomo.py`) на същата машина, като се проверява, че не са прескочени — и APK файлът (артефакт `Tomo-phone-android`) |
+| Phone app (Android) | Linux | тестовете на приложението — `EchoTomoTest` срещу заместника на Tomo (`tests/echo_tomo.py`) на същата машина, като се проверява, че не са прескочени — и APK файлът, подписан с постоянния ключ на приложението (артефакт `Tomo-phone-android`) |
 | Phone app through a real Cloudflare tunnel | Linux | `EchoTomoTest` през истински тунел до заместника на Tomo (`echo_tomo.py --tunnel`): кодът за връзка на приложението (OkHttp, криптирането, 4401, поемането на връзката, чакането и отказа) — през Cloudflare |
 
 Cloudflare понякога не дава временни тунели на сървърите на GitHub („too
@@ -161,6 +161,8 @@ many requests“), а понякога DNS на Cloudflare научава нов
 (инсталаторът и APK файлът) не ги чака.
 
 При етикет `v*` инсталаторът и APK файлът се прикачат към издание (release).
+Ако ключът за подписване липсва от тайните на хранилището, APK файлът на
+изданието не се сглобява: с друг ключ той не би се инсталирал върху стария.
 
 ## 4. Ръчни проверки
 
